@@ -1,10 +1,14 @@
 import {
   BoxGeometry,
+  BufferGeometry,
   CanvasTexture,
+  CircleGeometry,
+  Float32BufferAttribute,
   Color,
   CylinderGeometry,
   DoubleSide,
   Group,
+  IcosahedronGeometry,
   Mesh,
   MeshBasicMaterial,
   MeshPhysicalMaterial,
@@ -26,11 +30,86 @@ import { mulberry32, toTexture } from '../textures.js'
 // terminal to a few dozen draw calls. Colliders are created directly with `col`.
 
 export const bins = { cast: new Group(), flat: new Group() }
+// Drops whole face groups from a Box/Cylinder geometry (box: 0 +x, 1 -x, 2 +y, 3 -y, 4 +z, 5 -z;
+// cylinder: 0 side, 1 top cap, 2 bottom cap). Used for faces that can never be seen: the underside of
+// something standing on a shelf, the ends of a leg that runs from floor to seat.
+export function dropGroups(g, drop) {
+  const idx = g.index.array
+  const keep = []
+  g.groups.forEach((gr, i) => {
+    if (!drop.includes(i)) for (let k = gr.start; k < gr.start + gr.count; k++) keep.push(idx[k])
+  })
+  g.setIndex(keep)
+  g.clearGroups()
+  return g
+}
 const boxGeos = new Map()
-const boxGeo = (w, h, d) => {
-  const k = `${w}|${h}|${d}`
+const boxGeo = (w, h, d, drop) => {
+  const k = `${w}|${h}|${d}|${drop || ''}`
   let g = boxGeos.get(k)
-  if (!g) boxGeos.set(k, (g = new BoxGeometry(w, h, d)))
+  if (!g) {
+    g = new BoxGeometry(w, h, d)
+    if (drop) dropGroups(g, drop)
+    boxGeos.set(k, g)
+  }
+  return g
+}
+
+// Chamfered box: a cuboid whose 12 edges and 8 corners are cut flat by `c` metres. 44 triangles
+// (a plain box is 12) with flat normals, so each bevel catches the light as a thin highlight and the
+// silhouette stops looking like a raw cuboid. Cached by size, so repeats share one geometry.
+const bevelGeos = new Map()
+function chamferGeometry(w, h, d, c) {
+  const hx = w / 2, hy = h / 2, hz = d / 2
+  const ix = hx - c, iy = hy - c, iz = hz - c
+  const pos = []
+  const uv = []
+  const nrm = []
+  // pushes one triangle, wound so the normal points away from the box centre
+  const tri = (a, b, e) => {
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2]
+    const vx = e[0] - a[0], vy = e[1] - a[1], vz = e[2] - a[2]
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx
+    const out = nx * (a[0] + b[0] + e[0]) + ny * (a[1] + b[1] + e[1]) + nz * (a[2] + b[2] + e[2])
+    if (out < 0) { [b, e] = [e, b]; nx = -nx; ny = -ny; nz = -nz }
+    const L = Math.hypot(nx, ny, nz) || 1
+    nx /= L; ny /= L; nz /= L
+    // box-style planar UVs on the dominant axis, in 0..1 over the box faces
+    const ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz)
+    for (const p of [a, b, e]) {
+      pos.push(p[0], p[1], p[2])
+      nrm.push(nx, ny, nz)
+      if (ax >= ay && ax >= az) uv.push(p[2] / d + 0.5, p[1] / h + 0.5)
+      else if (ay >= az) uv.push(p[0] / w + 0.5, p[2] / d + 0.5)
+      else uv.push(p[0] / w + 0.5, p[1] / h + 0.5)
+    }
+  }
+  const quad = (a, b, e, f) => { tri(a, b, e); tri(a, e, f) }
+  const S = [-1, 1]
+  for (const s of S) {
+    // 6 main faces
+    quad([s * hx, -iy, -iz], [s * hx, iy, -iz], [s * hx, iy, iz], [s * hx, -iy, iz])
+    quad([-ix, s * hy, -iz], [ix, s * hy, -iz], [ix, s * hy, iz], [-ix, s * hy, iz])
+    quad([-ix, -iy, s * hz], [ix, -iy, s * hz], [ix, iy, s * hz], [-ix, iy, s * hz])
+    for (const t of S) {
+      // 12 edge chamfers
+      quad([s * hx, t * iy, -iz], [s * hx, t * iy, iz], [s * ix, t * hy, iz], [s * ix, t * hy, -iz]) // edges along z
+      quad([s * hx, -iy, t * iz], [s * hx, iy, t * iz], [s * ix, iy, t * hz], [s * ix, -iy, t * hz]) // edges along y
+      quad([-ix, s * hy, t * iz], [ix, s * hy, t * iz], [ix, s * iy, t * hz], [-ix, s * iy, t * hz]) // edges along x
+      // 8 corners
+      for (const u of S) tri([s * hx, t * iy, u * iz], [s * ix, t * hy, u * iz], [s * ix, t * iy, u * hz])
+    }
+  }
+  const g = new BufferGeometry()
+  g.setAttribute('position', new Float32BufferAttribute(pos, 3))
+  g.setAttribute('normal', new Float32BufferAttribute(nrm, 3))
+  g.setAttribute('uv', new Float32BufferAttribute(uv, 2))
+  return g
+}
+const bevelGeo = (w, h, d, c) => {
+  const k = `${w}|${h}|${d}|${c}`
+  let g = bevelGeos.get(k)
+  if (!g) bevelGeos.set(k, (g = chamferGeometry(w, h, d, c)))
   return g
 }
 
@@ -46,24 +125,75 @@ function canvas(w, h) {
 }
 
 // Large polished stone tiles with a faint grout grid (warm white, like the reference floor).
+// One 512 px sheet holds a 2x2 set of different tiles (tone, speckle, a soft vein each) so the
+// repeat stops being obvious; tiledMat doubles the tile size for it so each tile is still 3 m.
 function paintFloorTiles() {
   const s = 512
+  const ts = s / 2
   const c = canvas(s, s)
   const g = c.getContext('2d')
   const rand = mulberry32(31)
-  g.fillStyle = '#e9e4de'
-  g.fillRect(0, 0, s, s)
-  for (let i = 0; i < 2600; i++) {
-    const v = 218 + Math.floor(rand() * 24)
-    g.fillStyle = `rgba(${v},${v - 4},${v - 10},0.28)`
-    g.fillRect(rand() * s, rand() * s, 2 + rand() * 6, 1 + rand() * 3)
+  const tones = [[233, 228, 222], [228, 224, 219], [236, 231, 224], [230, 226, 221]]
+  for (let ty = 0; ty < 2; ty++) {
+    for (let tx = 0; tx < 2; tx++) {
+      const x0 = tx * ts
+      const y0 = ty * ts
+      const [r, gr, b] = tones[ty * 2 + tx]
+      g.fillStyle = `rgb(${r},${gr},${b})`
+      g.fillRect(x0, y0, ts, ts)
+      g.save()
+      g.beginPath()
+      g.rect(x0, y0, ts, ts)
+      g.clip()
+      for (let i = 0; i < 700; i++) {
+        const v = 218 + Math.floor(rand() * 24)
+        g.fillStyle = `rgba(${v},${v - 4},${v - 10},0.28)`
+        g.fillRect(x0 + rand() * ts, y0 + rand() * ts, 2 + rand() * 6, 1 + rand() * 3)
+      }
+      // a couple of faint veins, different on every tile
+      g.strokeStyle = 'rgba(140,128,116,0.10)'
+      g.lineWidth = 1.5
+      for (let k = 0; k < 2; k++) {
+        g.beginPath()
+        g.moveTo(x0 + rand() * ts, y0)
+        g.bezierCurveTo(x0 + rand() * ts, y0 + ts * 0.3, x0 + rand() * ts, y0 + ts * 0.7, x0 + rand() * ts, y0 + ts)
+        g.stroke()
+      }
+      g.restore()
+      g.strokeStyle = 'rgba(120,110,100,0.35)'
+      g.lineWidth = 3
+      g.strokeRect(x0, y0, ts, ts)
+      g.strokeStyle = 'rgba(255,255,255,0.35)'
+      g.lineWidth = 1
+      g.strokeRect(x0 + 4, y0 + 4, ts - 8, ts - 8)
+    }
   }
-  g.strokeStyle = 'rgba(120,110,100,0.35)'
-  g.lineWidth = 3
-  g.strokeRect(0, 0, s, s)
-  g.strokeStyle = 'rgba(255,255,255,0.35)'
-  g.lineWidth = 1
-  g.strokeRect(4, 4, s - 8, s - 8)
+  return c
+}
+// Roughness sheet for the floor (green channel x material roughness), same 2x2 layout as the colour
+// sheet: polished tile faces are a little shinier than the grout, and each tile has its own gloss.
+function paintFloorRough() {
+  const s = 256
+  const ts = s / 2
+  const c = canvas(s, s)
+  const g = c.getContext('2d')
+  const rand = mulberry32(53)
+  const levels = [186, 204, 172, 196]
+  for (let ty = 0; ty < 2; ty++) {
+    for (let tx = 0; tx < 2; tx++) {
+      const L = levels[ty * 2 + tx]
+      g.fillStyle = `rgb(${L},${L},${L})`
+      g.fillRect(tx * ts, ty * ts, ts, ts)
+      for (let i = 0; i < 260; i++) {
+        const v = L + Math.floor((rand() - 0.5) * 36)
+        g.fillStyle = `rgba(${v},${v},${v},0.5)`
+        g.fillRect(tx * ts + rand() * ts, ty * ts + rand() * ts, 2 + rand() * 6, 2 + rand() * 4)
+      }
+      g.strokeStyle = 'rgb(255,255,255)' // grout: roughest
+      g.lineWidth = 3
+      g.strokeRect(tx * ts, ty * ts, ts, ts)
+    }
+  }
   return c
 }
 function paintCarpet(base = '#3c3f4a', speck = '#565a68') {
@@ -147,7 +277,7 @@ function paintSnow() {
 }
 
 const MAT = {
-  floor: () => std('#c9c4bc', { map: toTexture(paintFloorTiles(), { repeat: 1, srgb: true }), roughness: 0.32, metalness: 0.05 }),
+  floor: () => std('#c9c4bc', { map: toTexture(paintFloorTiles(), { repeat: 1, srgb: true }), roughnessMap: toTexture(paintFloorRough(), { anisotropy: 4 }), roughness: 0.4, metalness: 0.05 }),
   carpet: () => std('#ffffff', { map: toTexture(paintCarpet(), { repeat: 1, srgb: true }), roughness: 0.95 }),
   carpetBlue: () => std('#ffffff', { map: toTexture(paintCarpet('#27408b', '#3d5bb3'), { repeat: 1, srgb: true }), roughness: 0.95 }),
   slats: () => std('#ffffff', { map: toTexture(paintSlats(), { repeat: 1, srgb: true }), roughness: 0.75 }),
@@ -218,7 +348,14 @@ export function tiledMat(name, w, d, tile = 3) {
   m.map = base.map.clone()
   m.map.needsUpdate = true
   m.map.wrapS = m.map.wrapT = RepeatWrapping
+  if (name === 'floor') tile *= 2 // the floor sheet is 2x2 tiles
   m.map.repeat.set(w / tile, d / tile)
+  if (base.roughnessMap) {
+    m.roughnessMap = base.roughnessMap.clone()
+    m.roughnessMap.needsUpdate = true
+    m.roughnessMap.wrapS = m.roughnessMap.wrapT = RepeatWrapping
+    m.roughnessMap.repeat.set(w / tile, d / tile)
+  }
   return m
 }
 
@@ -227,8 +364,23 @@ const toMat = (m) => (typeof m === 'string' ? mat(m) : m)
 const resolveBin = (o) => (o.cast ? bins.cast : bins.flat)
 
 // Axis-aligned (optionally yawed) box into a bin. pos = box centre.
+// o.nb = no bottom face, o.drop = explicit list of face groups to leave out (see dropGroups).
 export function box(w, h, d, m, x, y, z, o = {}) {
-  const mesh = new Mesh(boxGeo(w, h, d), toMat(m))
+  const mesh = new Mesh(boxGeo(w, h, d, o.drop || (o.nb ? [3] : undefined)), toMat(m))
+  mesh.position.set(x, y, z)
+  if (o.yaw) mesh.rotation.y = o.yaw
+  if (o.rx) mesh.rotation.x = o.rx
+  if (o.rz) mesh.rotation.z = o.rz
+  ;(o.parent || resolveBin(o)).add(mesh)
+  if (o.col) col(w / 2, h / 2, d / 2, x, y, z, o.yaw || 0)
+  return mesh
+}
+// Same as `box` but with chamfered edges (o.r = bevel size, default 3 cm, clamped to < half the
+// smallest side). Falls back to a plain box when the part is too thin to bevel.
+export function bevelBox(w, h, d, m, x, y, z, o = {}) {
+  const c = Math.min(o.r ?? 0.03, w / 2 - 0.002, h / 2 - 0.002, d / 2 - 0.002)
+  if (c < 0.004) return box(w, h, d, m, x, y, z, o)
+  const mesh = new Mesh(bevelGeo(w, h, d, Math.round(c * 1000) / 1000), toMat(m))
   mesh.position.set(x, y, z)
   if (o.yaw) mesh.rotation.y = o.yaw
   if (o.rx) mesh.rotation.x = o.rx
@@ -243,9 +395,14 @@ export const slab = (m, x0, y0, z0, x1, y1, z1, o = {}) => box(x1 - x0, y1 - y0,
 const cylGeos = new Map()
 export function cyl(r, h, m, x, y, z, o = {}) {
   const seg = o.seg || 12
-  const k = `${r}|${h}|${seg}|${o.rTop ?? r}`
+  const drop = o.drop || (o.nb ? [2] : undefined) // nb = no bottom cap
+  const k = `${r}|${h}|${seg}|${o.rTop ?? r}|${drop || ''}`
   let g = cylGeos.get(k)
-  if (!g) cylGeos.set(k, (g = new CylinderGeometry(o.rTop ?? r, r, h, seg)))
+  if (!g) {
+    g = new CylinderGeometry(o.rTop ?? r, r, h, seg)
+    if (drop) dropGroups(g, drop)
+    cylGeos.set(k, g)
+  }
   const mesh = new Mesh(g, toMat(m))
   mesh.position.set(x, y, z)
   if (o.rx) mesh.rotation.x = o.rx
@@ -254,10 +411,27 @@ export function cyl(r, h, m, x, y, z, o = {}) {
   if (o.col) addFixed(RAPIER.ColliderDesc.cylinder(h / 2, r), { x, y, z })
   return mesh
 }
+// Small balls (r <= 8 cm: seat knobs, ornaments, bulbs) are one shared 20-triangle icosahedron scaled
+// to size instead of a fresh 60-140 triangle sphere each; pass { hi: true } to force a real sphere.
+const SMALL_BALL = new IcosahedronGeometry(1, 0)
 export function ball(r, m, x, y, z, o = {}) {
-  const mesh = new Mesh(new SphereGeometry(r, o.seg || 10, o.seg || 8), toMat(m))
+  const small = r <= 0.08 && !o.hi
+  const mesh = new Mesh(small ? SMALL_BALL : new SphereGeometry(r, o.seg || 10, o.seg || 8), toMat(m))
   mesh.position.set(x, y, z)
-  if (o.sy) mesh.scale.y = o.sy
+  if (small) mesh.scale.setScalar(r)
+  if (o.sy) mesh.scale.y = small ? r * o.sy : o.sy
+  ;(o.parent || resolveBin(o)).add(mesh)
+  return mesh
+}
+// Flat disc facing down (recessed ceiling light): 10 triangles where a 5 cm cylinder cost 40.
+const discGeos = new Map()
+export function disc(r, seg, m, x, y, z, o = {}) {
+  const k = `${r}|${seg}`
+  let g = discGeos.get(k)
+  if (!g) discGeos.set(k, (g = new CircleGeometry(r, seg)))
+  const mesh = new Mesh(g, toMat(m))
+  mesh.rotation.x = Math.PI / 2
+  mesh.position.set(x, y, z)
   ;(o.parent || resolveBin(o)).add(mesh)
   return mesh
 }

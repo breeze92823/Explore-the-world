@@ -270,3 +270,20 @@
 @media (prefers-reduced-motion: reduce) {
   .hud *, .hud-modal, .hud-progress i { animation: none !important; transition: none !important; }
 }
+
+/* --- Side buttons (ads, leaderboard) + FPS ------------------------------------------ */
+.hud-side {
+  position: absolute; top: calc(var(--top) + 54px); right: calc(var(--safe-r) + 12px);
+  display: flex; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: none;
+}
+.touch-ui .hud-side { right: calc(var(--safe-r) + 12px + 108px); }
+.hud-side-btn {
+  pointer-events: auto; min-height: 44px; padding: 6px 16px; border-radius: 999px;
+  background: var(--ink); border: 1px solid var(--line); color: #fff; font: inherit; font-weight: 600; font-size: 14px;
+  touch-action: manipulation; cursor: pointer;
+}
+.hud-side-btn:disabled { opacity: 0.5; cursor: default; }
+.hud-fps {
+  position: absolute; left: calc(var(--safe-l, 0px) + 12px); bottom: calc(var(--safe-b) + 8px);
+  font: 600 12px/1 system-ui, sans-serif; color: #fff; text-shadow: 0 1px 2px #000; pointer-events: none;
+}

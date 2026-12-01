@@ -7,6 +7,7 @@ import {
   Color,
   CylinderGeometry,
   Group,
+  IcosahedronGeometry,
   InstancedMesh,
   Matrix4,
   Mesh,
@@ -27,7 +28,7 @@ import { RAPIER, addFixed, world } from '../physics.js'
 import { mulberry32 } from '../textures.js'
 import { addEmitter, playSfx } from '../audio.js'
 import { T, GAME } from './layout.js'
-import { ball, bins, box, canvasSign, col, colBox, cyl, mat, plane, placeSign, roundRect, slab, textSign, tiledMat, SIGN_FONT } from './kit.js'
+import { ball, bevelBox, bins, box, canvasSign, col, colBox, cyl, disc, mat, plane, placeSign, roundRect, slab, textSign, tiledMat, SIGN_FONT } from './kit.js'
 import { AIRLINES, makeBoardSign, xmasTree, wreath } from './checkin.js'
 
 // PHASE 2: the airside concourse beyond security. Floor at y = T.UP, running north (-Z) from the
@@ -205,6 +206,8 @@ function flushBoards(scene, board) {
   scene.add(im)
   boardFaces = []
 }
+const AO_FOOT = 0.8 // vertex-colour multiplier at the foot of a prop
+const AO_SPAN = 0.28 // ...rising to 1.08 at the top
 // Converts plain coloured meshes added to the kit bins since `start` to a few shared vertex-colour materials.
 function vcConvert(startCast, startFlat) {
   const mats = new Map()
@@ -224,15 +227,24 @@ function vcConvert(startCast, startFlat) {
           : new MeshStandardMaterial({ vertexColors: true, roughness: Math.round(m.roughness * 8) / 8, metalness: Math.round(m.metalness * 4) / 4, side: m.side, flatShading: m.flatShading })
         mats.set(mk, vm)
       }
-      const gk = `${o.geometry.uuid}|${m.color.r.toFixed(3)},${m.color.g.toFixed(3)},${m.color.b.toFixed(3)}`
+      // Fake ambient occlusion for free: props between 12 cm and 3.2 m tall (that stand upright, lit
+      // materials only) get a vertical vertex-colour gradient, dark at the foot to light at the top. It
+      // reads as contact shadow where things meet the floor, a shelf or a counter. No triangles, no draw calls.
+      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox()
+      const hgt = o.geometry.boundingBox.max.y - o.geometry.boundingBox.min.y
+      const shade = !basic && o.rotation.x === 0 && o.rotation.z === 0 && hgt * o.scale.y > 0.12 && hgt * o.scale.y < 3.2
+      const gk = `${o.geometry.uuid}|${m.color.r.toFixed(3)},${m.color.g.toFixed(3)},${m.color.b.toFixed(3)}|${shade ? 'ao' : 'flat'}`
       let ng = geos.get(gk)
       if (!ng) {
         ng = o.geometry.clone()
-        const arr = new Float32Array(ng.attributes.position.count * 3)
-        for (let i = 0; i < arr.length; i += 3) {
-          arr[i] = m.color.r
-          arr[i + 1] = m.color.g
-          arr[i + 2] = m.color.b
+        const pos = ng.attributes.position
+        const y0 = o.geometry.boundingBox.min.y
+        const arr = new Float32Array(pos.count * 3)
+        for (let i = 0; i < pos.count; i++) {
+          const f = shade ? AO_FOOT + AO_SPAN * ((pos.getY(i) - y0) / hgt) : 1
+          arr[i * 3] = m.color.r * f
+          arr[i * 3 + 1] = m.color.g * f
+          arr[i * 3 + 2] = m.color.b * f
         }
         ng.setAttribute('color', new BufferAttribute(arr, 3))
         geos.set(gk, ng)
@@ -249,12 +261,14 @@ function chair(x, z, yaw, m = ORANGE()) {
   const c = Math.cos(yaw)
   const s = Math.sin(yaw)
   const at = (ox, oz) => [x + ox * c + oz * s, z - ox * s + oz * c]
-  box(0.42, 0.05, 0.42, m, x, Y + 0.46, z, { yaw })
+  // ~270 chairs: bevelled seat and back (the back now overlaps the seat; it floated 1 cm above it), legs are
+  // open tubes (top and bottom are hidden inside the seat / under the floor)
+  bevelBox(0.42, 0.05, 0.42, m, x, Y + 0.46, z, { yaw, r: 0.02 })
   const [bx, bz] = at(0, -0.2)
-  box(0.42, 0.45, 0.04, m, bx, Y + 0.72, bz, { yaw })
+  bevelBox(0.42, 0.45, 0.04, m, bx, Y + 0.7, bz, { yaw, r: 0.015 })
   for (const [ox, oz] of [[-0.18, -0.18], [0.18, -0.18], [-0.18, 0.18], [0.18, 0.18]]) {
     const [lx, lz] = at(ox, oz)
-    box(0.03, 0.44, 0.03, 'steel', lx, Y + 0.22, lz)
+    box(0.03, 0.44, 0.03, 'steel', lx, Y + 0.22, lz, { drop: [2, 3] })
   }
 }
 function stool(x, z, m = 'woodDark') {
@@ -274,8 +288,8 @@ function roundTable(x, z, interact = null, ctx = null) {
   cyl(0.05, 0.07, 'white', x + 0.15, Y + 0.81, z + 0.1, { seg: 8 })
 }
 function woodTable(x, z, ctx, n = 4) {
-  box(1.0, 0.05, 0.8, 'wood', x, Y + 0.75, z, { col: true })
-  box(0.07, 0.72, 0.07, 'black', x, Y + 0.38, z)
+  bevelBox(1.0, 0.05, 0.8, 'wood', x, Y + 0.75, z, { col: true, r: 0.02 })
+  box(0.07, 0.72, 0.07, 'black', x, Y + 0.38, z, { drop: [2, 3] })
   box(0.5, 0.03, 0.05, 'black', x, Y + 0.02, z)
   chair(x - 0.7, z, Math.PI / 2, lm('#a8703c'))
   chair(x + 0.7, z, -Math.PI / 2, lm('#a8703c'))
@@ -287,20 +301,40 @@ function woodTable(x, z, ctx, n = 4) {
   box(0.14, 0.01, 0.14, 'white', x - 0.2, Y + 0.78, z + 0.1)
   cyl(0.04, 0.09, 'white', x + 0.2, Y + 0.83, z - 0.1, { seg: 8 })
 }
+// A palm frond: one tapered, double-sided leaf of 3 triangles (was a 12-triangle box), unit length,
+// centred on its middle; scaled to the frond length at the call site.
+let leafGeo = null
+function getLeafGeo() {
+  if (leafGeo) return leafGeo
+  const v = [[-0.05, 0, -0.5], [0.05, 0, -0.5], [0.14, 0, 0], [-0.14, 0, 0], [0, 0, 0.5]]
+  const pos = []
+  const uv = []
+  for (const t of [[0, 1, 2], [0, 2, 3], [3, 2, 4]]) for (const i of t) { pos.push(...v[i]); uv.push(v[i][0] + 0.5, v[i][2] + 0.5) }
+  leafGeo = new BufferGeometry()
+  leafGeo.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3))
+  leafGeo.setAttribute('uv', new BufferAttribute(new Float32Array(uv), 2))
+  leafGeo.computeVertexNormals()
+  return leafGeo
+}
+function frond(x, y, z, len, yaw, rx) {
+  const leaf = new Mesh(getLeafGeo(), PALM())
+  leaf.scale.set(1, 1, len)
+  leaf.position.set(x, y, z)
+  leaf.rotation.set(rx, yaw, 0, 'YXZ')
+  bins.flat.add(leaf)
+}
 function planter(x, z, ctxRand) {
-  box(2.2, 0.8, 2.2, 'oak', x, Y + 0.4, z, { cast: true, col: true })
+  bevelBox(2.2, 0.8, 2.2, 'oak', x, Y + 0.4, z, { cast: true, col: true, r: 0.05 })
   box(1.9, 0.05, 1.9, 'black', x, Y + 0.82, z)
   cyl(0.09, 3.2, 'woodDark', x, Y + 2.2, z, { seg: 6 })
   const r = mulberry32((x * 31 + z * 7) | 0)
   for (let i = 0; i < 9; i++) {
     const a = (i / 9) * Math.PI * 2 + r()
-    const leaf = box(0.28, 0.03, 1.7, PALM(), x + Math.cos(a) * 0.55, Y + 3.5 - r() * 0.4, z + Math.sin(a) * 0.55, { yaw: -a + Math.PI / 2, rx: 0.5 })
-    leaf.rotation.order = 'YXZ'
+    frond(x + Math.cos(a) * 0.55, Y + 3.5 - r() * 0.4, z + Math.sin(a) * 0.55, 1.7, -a + Math.PI / 2, 0.5)
   }
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2
-    const leaf = box(0.3, 0.03, 1.2, PALM(), x + Math.cos(a) * 0.4, Y + 2.7 - r() * 0.3, z + Math.sin(a) * 0.4, { yaw: -a + Math.PI / 2, rx: 0.9 })
-    leaf.rotation.order = 'YXZ'
+    frond(x + Math.cos(a) * 0.4, Y + 2.7 - r() * 0.3, z + Math.sin(a) * 0.4, 1.2, -a + Math.PI / 2, 0.9)
   }
 }
 function bin(x, z) {
@@ -321,21 +355,33 @@ function charger(x, z) {
 }
 
 // ---- shelving + products -------------------------------------------------------------------------
+// Shelf products: ~160k triangles in the airside alone, so every item skips the faces nobody sees
+// (the underside of a box or can standing on a shelf) and uses the cheapest shape that still reads:
+// bottles are a 6-sided body + 5-sided neck, toys' balls are 20-triangle icosahedra.
+const TOY_BALL = new IcosahedronGeometry(1, 0)
 function item(kind, x, y, z, r, alongZ) {
-  const put = (a, b, c, m, dy = 0) => (alongZ ? box(c, b, a, m, x, y + b / 2 + dy, z) : box(a, b, c, m, x, y + b / 2 + dy, z))
+  const put = (a, b, c, m, dy = 0) => (alongZ ? box(c, b, a, m, x, y + b / 2 + dy, z, { nb: true }) : box(a, b, c, m, x, y + b / 2 + dy, z, { nb: true }))
   switch (kind) {
     case 'books': put(0.04 + r() * 0.05, 0.22 + r() * 0.1, 0.18, pick(r, PAL)); break
     case 'tech': put(0.22, 0.28 + r() * 0.05, 0.1, pick(r, [PAL[7], PAL[6], PAL[1], PAL[9]])); put(0.14, 0.03, 0.01, 'cyan', 0.1); break
     case 'bottle': {
       const m = pick(r, [lm('#9a5a1a', { roughness: 0.2 }), lm('#1c6b3a', { roughness: 0.2 }), lm('#d8e8f0', { roughness: 0.15 })])
-      cyl(0.045, 0.26, m, x, y + 0.13, z, { seg: 8 })
-      cyl(0.016, 0.1, m, x, y + 0.31, z, { seg: 6 })
+      cyl(0.045, 0.26, m, x, y + 0.13, z, { seg: 6, nb: true })
+      cyl(0.016, 0.1, m, x, y + 0.31, z, { seg: 5, nb: true })
       break
     }
     case 'cloth': put(0.4, 0.1 + r() * 0.06, 0.3, pick(r, PAL)); break
-    case 'toy': if (r() < 0.5) ball(0.1 + r() * 0.05, pick(r, PAL), x, y + 0.14, z, { seg: 8 }); else put(0.2, 0.2, 0.2, pick(r, PAL)); break
+    case 'toy':
+      if (r() < 0.5) {
+        const rad = 0.1 + r() * 0.05
+        const b = new Mesh(TOY_BALL, pick(r, PAL))
+        b.scale.setScalar(rad)
+        b.position.set(x, y + 0.14, z)
+        bins.flat.add(b)
+      } else put(0.2, 0.2, 0.2, pick(r, PAL))
+      break
     case 'pharm': put(0.12, 0.18, 0.08, pick(r, [PAL[6], PAL[3], PAL[1], PAL[6]])); break
-    case 'beauty': cyl(0.035, 0.14 + r() * 0.06, pick(r, [PAL[5], PAL[6], lm('#d6a53a', { metalness: 0.6, roughness: 0.3 })]), x, y + 0.1, z, { seg: 8 }); break
+    case 'beauty': cyl(0.035, 0.14 + r() * 0.06, pick(r, [PAL[5], PAL[6], lm('#d6a53a', { metalness: 0.6, roughness: 0.3 })]), x, y + 0.1, z, { seg: 6, nb: true }); break
     case 'duty': if (r() < 0.45) item('bottle', x, y, z, r, alongZ); else put(0.2, 0.18, 0.14, pick(r, [lm('#0f4a2a'), lm('#1c1c20'), lm('#7a1e2a')])); break
     default: put(0.2, 0.2, 0.15, pick(r, PAL))
   }
@@ -344,7 +390,7 @@ function item(kind, x, y, z, r, alongZ) {
 function shelf(x, z, len, depth, alongZ, kind, r, faces, h = 2.2, rows = 5) {
   const w = alongZ ? depth : len
   const d = alongZ ? len : depth
-  box(w, h, d, 'charcoal', x, Y + h / 2, z, { cast: true, col: true })
+  bevelBox(w, h, d, 'charcoal', x, Y + h / 2, z, { cast: true, col: true, r: 0.03 })
   for (const f of faces) {
     for (let k = 0; k < rows; k++) {
       const y = Y + 0.3 + k * ((h - 0.4) / rows)
@@ -362,8 +408,8 @@ function shelf(x, z, len, depth, alongZ, kind, r, faces, h = 2.2, rows = 5) {
 function counter(x, z, len, depth, alongZ, m = 'oak') {
   const w = alongZ ? depth : len
   const d = alongZ ? len : depth
-  box(w, 1.05, d, m, x, Y + 0.525, z, { cast: true, col: true })
-  box(w + 0.08, 0.06, d + 0.08, 'black', x, Y + 1.08, z)
+  bevelBox(w, 1.05, d, m, x, Y + 0.525, z, { cast: true, col: true, r: 0.04 })
+  bevelBox(w + 0.08, 0.06, d + 0.08, 'black', x, Y + 1.08, z, { r: 0.02 })
 }
 
 // ---- signage + decoration -----------------------------------------------------------------------------
@@ -487,27 +533,27 @@ function armchair(x, z, yaw, m) {
   const c = Math.cos(yaw)
   const s = Math.sin(yaw)
   const at = (ox, oz) => [x + ox * c + oz * s, z - ox * s + oz * c]
-  box(0.85, 0.35, 0.85, m, x, Y + 0.35, z, { yaw })
-  box(0.5, 0.12, 0.5, lm('#6e3a22', { roughness: 0.5 }), x, Y + 0.58, z, { yaw })
+  bevelBox(0.85, 0.35, 0.85, m, x, Y + 0.35, z, { yaw, r: 0.05 })
+  bevelBox(0.5, 0.12, 0.5, lm('#6e3a22', { roughness: 0.5 }), x, Y + 0.58, z, { yaw, r: 0.03 })
   const [bx, bz] = at(0, -0.38)
-  box(0.85, 0.7, 0.18, m, bx, Y + 0.75, bz, { yaw })
+  bevelBox(0.85, 0.7, 0.18, m, bx, Y + 0.75, bz, { yaw, r: 0.05 })
   for (const sd of [-1, 1]) {
     const [ax, az] = at(sd * 0.4, 0)
-    box(0.14, 0.28, 0.85, m, ax, Y + 0.58, az, { yaw })
+    bevelBox(0.14, 0.28, 0.85, m, ax, Y + 0.58, az, { yaw, r: 0.03 })
   }
-  box(0.7, 0.12, 0.7, 'woodDark', x, Y + 0.08, z, { yaw })
+  box(0.7, 0.12, 0.7, 'woodDark', x, Y + 0.08, z, { yaw, nb: true })
   col(0.45, 0.5, 0.45, x, Y + 0.5, z, yaw)
 }
 function sofa(x, z, yaw, len, m) {
   const c = Math.cos(yaw)
   const s = Math.sin(yaw)
   const at = (ox, oz) => [x + ox * c + oz * s, z - ox * s + oz * c]
-  box(len, 0.4, 0.95, m, x, Y + 0.3, z, { yaw })
+  bevelBox(len, 0.4, 0.95, m, x, Y + 0.3, z, { yaw, r: 0.05 })
   const [bx, bz] = at(0, -0.42)
-  box(len, 0.65, 0.18, m, bx, Y + 0.8, bz, { yaw })
+  bevelBox(len, 0.65, 0.18, m, bx, Y + 0.8, bz, { yaw, r: 0.05 })
   for (const sd of [-1, 1]) {
     const [ax, az] = at(sd * (len / 2 - 0.1), 0)
-    box(0.2, 0.3, 0.95, m, ax, Y + 0.6, az, { yaw })
+    bevelBox(0.2, 0.3, 0.95, m, ax, Y + 0.6, az, { yaw, r: 0.04 })
   }
   col(len / 2, 0.45, 0.5, x, Y + 0.45, z, yaw)
 }
@@ -627,12 +673,13 @@ export function buildAirside(scene, ctx) {
   // side glass walls + end wall with mullions
   for (const sx of [-HALF, HALF]) {
     const d = sx < 0 ? 1 : -1
-    box(0.12, RY - Y - 1, -Z1 + -84, 'glass', sx, Y + 1 + (RY - Y - 1) / 2, (Z1 - 84) / 2)
+    // glass runs 2 cm into the sill wall and stops 2 cm under the top beam (it was flush with both)
+    box(0.12, RY - Y - 1, -Z1 + -84, 'glass', sx, Y + 0.98 + (RY - Y - 1) / 2, (Z1 - 84) / 2)
     box(0.5, 1.0, -Z1 + -84, 'wall', sx, Y + 0.5, (Z1 - 84) / 2, { cast: true })
     for (let z = Z1; z <= -83.9; z += 5) box(0.2, RY - Y, 0.2, 'glassFrame', sx + d * 0.05, Y + (RY - Y) / 2, z, { cast: true })
     box(0.3, 0.3, -Z1 + -84, 'glassFrame', sx, RY - 0.15, (Z1 - 84) / 2, { cast: true })
   }
-  box(HALF * 2, RY - Y - 1, 0.12, 'glass', 0, Y + 1 + (RY - Y - 1) / 2, Z1)
+  box(HALF * 2, RY - Y - 1, 0.12, 'glass', 0, Y + 0.98 + (RY - Y - 1) / 2, Z1)
   box(HALF * 2, 1, 0.5, 'wall', 0, Y + 0.5, Z1, { cast: true })
   for (let x = -HALF; x <= HALF; x += 5) box(0.2, RY - Y, 0.2, 'glassFrame', x, Y + (RY - Y) / 2, Z1 + 0.1)
   colBox(-HALF - 0.3, Y, Z1 - 0.3, HALF + 0.3, RY + 2, Z1 + 0.3)
@@ -715,7 +762,7 @@ export function buildAirside(scene, ctx) {
     slab('slats', Math.min(X(0), X(0.4)) - 0.0, Y + 4.4, z0, Math.max(X(0), X(0.4)), RY, z1, { cast: true })
     colBox(Math.min(X(0), X(0.4)), Y + 4.4, z0, Math.max(X(0), X(0.4)), RY, z1)
     slab('white', Math.min(X(0), X(depth)), Y + 4.4, z0, Math.max(X(0), X(depth)), Y + 4.5, z1)
-    for (let u = 2; u < depth; u += 4) for (let v = z0 + 2.5; v < z1; v += 5) cyl(0.25, 0.04, 'light', X(u), Y + 4.37, v, { seg: 10 })
+    for (let u = 2; u < depth; u += 4) for (let v = z0 + 2.5; v < z1; v += 5) disc(0.25, 10, 'light', X(u), Y + 4.385, v)
     const sg = textSign(sign || name, Math.min(len - 2, 9), 1.3, { size: 0.56, bg: '#14161b', fg: o.signFg || '#f8e7bf', border: o.signBorder || '#c9a063' })
     S(sg, X(-0.22), Y + 5.6, zc, yawFront)
     // contents ---------------------------------------------------------------------------------
@@ -1066,7 +1113,7 @@ export function buildAirside(scene, ctx) {
     }
     box(0.5, RY - (Y + 4.4), len, lm(accent, { roughness: 0.45 }), X(0), (Y + 4.4 + RY) / 2, zc, { cast: true, col: true })
     slab('white', Math.min(X(0), X(depth)), Y + 4.4, z0, Math.max(X(0), X(depth)), Y + 4.5, z1)
-    for (let u = 2; u < depth; u += 4) for (let v = z0 + 2.5; v < z1; v += 5) cyl(0.25, 0.04, 'light', X(u), Y + 4.37, v, { seg: 10 })
+    for (let u = 2; u < depth; u += 4) for (let v = z0 + 2.5; v < z1; v += 5) disc(0.25, 10, 'light', X(u), Y + 4.385, v)
     S(textSign(sign || name, signW, 1.3, { size: 0.56, bg: o.signBg || '#14161b', fg: signFg || '#fff', border: signBorder || null }), X(-0.3), Y + 5.9, zc, yawFront)
     // sliding glass door
     const dg = new Group()

@@ -71,13 +71,16 @@ export const AIRSIDE_DOOR = { x: 0, z: T.zB }
 export const GAME = {
   startCoins: 500,
   boardingSeconds: 180,
+  cruiseSeconds: 45, // s of cruise after take-off before the landing
+  landingSeconds: 14, // s of descent + touchdown cinematic
+  arrivalReward: 100, // coins for landing
   airportName: 'Saltmere Airport',
   country: 'Saltmere',
 }
 export const FLIGHTS = [
-  { code: 'CC101', dest: 'North Pole', airline: 'Candy Cane Air', gate: '1', time: '09:15' },
-  { code: 'PJ220', dest: 'Paris', airline: 'ParisJet', gate: '2', time: '09:40' },
-  { code: 'RJ330', dest: 'Rome', airline: 'RomaJet', gate: '3', time: '10:05' },
-  { code: 'TA440', dest: 'Edinburgh', airline: 'Tarton Air', gate: '4', time: '10:30' },
-  { code: 'SF550', dest: 'Lapland', airline: 'Snowfall Air', gate: '5', time: '10:55' },
+  { code: 'CC101', dest: 'North Pole', city: 'NPL', airline: 'Candy Cane Air', gate: '1', time: '09:15' },
+  { code: 'PJ220', dest: 'Paris', city: 'CDG', airline: 'ParisJet', gate: '2', time: '09:40' },
+  { code: 'RJ330', dest: 'Rome', city: 'FCO', airline: 'RomaJet', gate: '3', time: '10:05' },
+  { code: 'TA440', dest: 'Edinburgh', city: 'EDI', airline: 'Tarton Air', gate: '4', time: '10:30' },
+  { code: 'SF550', dest: 'Lapland', city: 'LAP', airline: 'Snowfall Air', gate: '5', time: '10:55' },
 ]

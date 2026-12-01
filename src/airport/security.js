@@ -1,6 +1,6 @@
 import { Mesh, MeshBasicMaterial, Color, BoxGeometry } from 'three'
 import { LANE_W, LANE_XS, OPEN_LANES, SEC, T } from './layout.js'
-import { bins, box, canvasSign, col, colBox, cyl, mat, placeSign, textSign, SIGN_FONT, roundRect } from './kit.js'
+import { bevelBox, bins, box, canvasSign, col, colBox, cyl, mat, placeSign, textSign, SIGN_FONT, roundRect } from './kit.js'
 import { makeSuitcase, makeTray } from './props.js'
 import { playSfx, addEmitter } from '../audio.js'
 
@@ -37,11 +37,11 @@ function stepsSign(c) {
 
 function stanchion(x, z) {
   cyl(0.04, 1.0, 'steelLight', x, Y + 0.5, z, { seg: 8 })
-  cyl(0.2, 0.04, 'black', x, Y + 0.02, z, { seg: 12 })
+  cyl(0.2, 0.07, 'charcoal', x, Y + 0.035, z, { seg: 12 }) // base stands 5 cm proud of the floor tiles and carpet
   cyl(0.07, 0.07, 'steelLight', x, Y + 1.03, z, { seg: 8 })
 }
 function strap(x, z0, z1, colr = 'blue') {
-  box(0.03, 0.08, Math.abs(z1 - z0), colr, x, Y + 0.95, (z0 + z1) / 2)
+  box(0.03, 0.08, Math.abs(z1 - z0) - 0.1, colr, x, Y + 0.95, (z0 + z1) / 2) // 5 cm short each end: no flush end faces
 }
 
 export function buildSecurity(scene, ctx) {
@@ -53,8 +53,10 @@ export function buildSecurity(scene, ctx) {
     strap(bx, SEC.queueZ, SEC.checkZ)
     colBox(bx - 0.08, Y, SEC.checkZ, bx + 0.08, Y + 1.2, SEC.queueZ)
     // glass partition along the working part of the lane
-    box(0.06, 2.3, SEC.collectZ - SEC.checkZ - 0.0, 'glassTint', bx, Y + 1.15 + 0.0, (SEC.checkZ + SEC.collectZ) / 2 - 0.0)
-    box(0.12, 0.2, SEC.collectZ - SEC.checkZ, 'steelLight', bx, Y + 0.1, (SEC.checkZ + SEC.collectZ) / 2)
+    // glass stands on the steel base rail and is 5 cm shorter at each end, so no faces share a plane
+    // (checkZ - collectZ is the positive lane length; the old code passed a negative depth)
+    box(0.06, 2.11, SEC.checkZ - SEC.collectZ - 0.1, 'glassTint', bx, Y + 1.245, (SEC.checkZ + SEC.collectZ) / 2) // 1 cm into the rail
+    bevelBox(0.12, 0.2, SEC.checkZ - SEC.collectZ, 'steelLight', bx, Y + 0.1, (SEC.checkZ + SEC.collectZ) / 2, { r: 0.02 })
     colBox(bx - 0.1, Y, SEC.collectZ, bx + 0.1, Y + 2.4, SEC.checkZ)
   }
   // solid screens at both ends so nobody can walk around the lanes
@@ -124,8 +126,8 @@ export function buildSecurity(scene, ctx) {
 
     // ---- podium (boarding pass check) ------------------------------------------------------------
     const px = c + 3.3
-    box(0.9, 1.1, 0.7, 'offwhite', px, Y + 0.55, SEC.checkZ - 0.4, { cast: true, col: true })
-    box(0.96, 0.06, 0.76, 'black', px, Y + 1.13, SEC.checkZ - 0.4)
+    bevelBox(0.9, 1.1, 0.7, 'offwhite', px, Y + 0.55, SEC.checkZ - 0.4, { cast: true, col: true, r: 0.04 })
+    bevelBox(0.96, 0.06, 0.76, 'black', px, Y + 1.13, SEC.checkZ - 0.4, { r: 0.02 })
     box(0.34, 0.04, 0.26, 'cyan', px - 0.15, Y + 1.18, SEC.checkZ - 0.2)
     const pl = textSign('Boarding pass check', 1.5, 0.3, { size: 0.5 })
     placeSign(pl, px + 0.0, Y + 0.7, SEC.checkZ - 0.04, 0, scene)
@@ -134,8 +136,8 @@ export function buildSecurity(scene, ctx) {
 
     // ---- tray table, tunnel, exit table ----------------------------------------------------------
     const bx = c + BELT_X
-    box(1.2, 0.85, 2.4, 'steelLight', bx, Y + 0.45, -49.2, { cast: true, col: true })
-    for (let k = 0; k < 10; k++) cyl(0.05, 1.14, 'black', bx, Y + 0.9, -48.2 - k * 0.23, { seg: 8, rz: Math.PI / 2 })
+    bevelBox(1.2, 0.85, 2.4, 'steelLight', bx, Y + 0.45, -49.2, { cast: true, col: true, r: 0.03 })
+    for (let k = 0; k < 10; k++) cyl(0.05, 1.14, 'black', bx, Y + 0.9, -48.2 - k * 0.23, { seg: 6, rz: Math.PI / 2 })
     box(1.4, 0.05, 2.6, 'steel', bx, Y + 0.86, -49.2)
     // trays stack
     for (let k = 0; k < 3; k++) {
@@ -144,9 +146,9 @@ export function buildSecurity(scene, ctx) {
       scene.add(t)
     }
     // x-ray tunnel
-    box(1.7, 1.15, 5.0, 'steel', bx, Y + 0.58, -52.5, { cast: true, col: true })
+    bevelBox(1.7, 1.15, 5.0, 'steel', bx, Y + 0.58, -52.5, { cast: true, col: true, r: 0.05 })
     box(1.6, 0.75, 0.04, 'black', bx, Y + 1.4, -50.0 - 0.0)
-    box(1.7, 1.1, 4.8, 'white', bx, Y + 1.8, -52.5, { cast: true })
+    bevelBox(1.7, 1.1, 4.8, 'white', bx, Y + 1.8, -52.5, { cast: true, r: 0.06 })
     box(1.4, 0.8, 0.06, 'black', bx, Y + 1.3, -50.02)
     box(1.4, 0.8, 0.06, 'black', bx, Y + 1.3, -55.0)
     box(0.5, 0.08, 0.5, 'cyan', bx, Y + 2.38, -50.3)
@@ -156,37 +158,39 @@ export function buildSecurity(scene, ctx) {
     scene.add(scanLight)
     lane.scanMat = scanMat
     // operator screen
+    box(0.08, 0.28, 0.08, 'charcoal', bx - 1.6, Y + 1.04, -53.5) // stand (the screen used to float)
     box(0.9, 0.7, 0.1, 'black', bx - 1.6, Y + 1.5, -53.5, { col: false })
-    box(0.5, 0.9, 1.0, 'charcoal', bx - 1.6, Y + 0.45, -53.5, { col: true })
+    bevelBox(0.5, 0.9, 1.0, 'charcoal', bx - 1.6, Y + 0.45, -53.5, { col: true, r: 0.04 })
     // exit rollers + collection table
-    box(1.2, 0.85, 2.6, 'steelLight', bx, Y + 0.45, -56.9, { cast: true, col: true })
+    bevelBox(1.2, 0.85, 2.6, 'steelLight', bx, Y + 0.45, -56.9, { cast: true, col: true, r: 0.03 })
     box(1.4, 0.05, 2.8, 'steel', bx, Y + 0.86, -56.9)
-    for (let k = 0; k < 10; k++) cyl(0.05, 1.14, 'black', bx, Y + 0.9, -55.8 - k * 0.25, { seg: 8, rz: Math.PI / 2 })
+    for (let k = 0; k < 10; k++) cyl(0.05, 1.14, 'black', bx, Y + 0.9, -55.8 - k * 0.25, { seg: 6, rz: Math.PI / 2 })
     box(1.3, 0.04, 0.5, 'cyan', bx, Y + 0.9, -58.4)
     // conveyor loop hum
     addEmitter('conveyor', { x: bx, y: Y + 1, z: -52.5 })
 
     // ---- arch -----------------------------------------------------------------------------------------
     for (const sx of [-1.35, 1.35]) {
-      box(0.3, 2.4, 0.5, 'offwhite', c + sx, Y + 1.2, SEC.archZ, { cast: true, col: true })
+      bevelBox(0.3, 2.4, 0.5, 'offwhite', c + sx, Y + 1.2, SEC.archZ, { cast: true, col: true, r: 0.04 })
       box(0.08, 1.9, 0.52, 'cyan', c + sx * 0.88, Y + 1.25, SEC.archZ)
     }
-    box(3.0, 0.5, 0.5, 'offwhite', c, Y + 2.55, SEC.archZ, { cast: true })
+    bevelBox(3.0, 0.5, 0.5, 'offwhite', c, Y + 2.55, SEC.archZ, { cast: true, r: 0.05 })
     const archMat = new MeshBasicMaterial({ color: new Color('#3dff7a').multiplyScalar(1.3) })
     const archLight = new Mesh(new BoxGeometry(0.8, 0.08, 0.3), archMat)
     archLight.position.set(c, Y + 2.84, SEC.archZ)
     scene.add(archLight)
     lane.archMat = archMat
     // glass screen from the right arch post to the lane partition so nobody walks around the arch
-    box(2.9, 2.3, 0.08, 'glassTint', c + 3.0, Y + 1.15, SEC.archZ)
-    box(2.9, 0.12, 0.14, 'steelLight', c + 3.0, Y + 0.08, SEC.archZ)
+    box(2.8, 2.17, 0.08, 'glassTint', c + 3.0, Y + 1.215, SEC.archZ) // 1 cm into the rail, 5 cm short each end
+    bevelBox(2.9, 0.14, 0.14, 'steelLight', c + 3.0, Y + 0.07, SEC.archZ, { r: 0.02 })
     colBox(c + 1.45, Y, SEC.archZ - 0.12, c + 4.55, Y + 2.4, SEC.archZ + 0.12)
     const ss = stepsSign(c)
     placeSign(ss, c, Y + 2.9, SEC.archZ + 0.4, 0, scene)
     // staff by the arch
     ctx.npcs.push({ type: 'staff', x: c + 3.2, z: SEC.archZ - 1.2, y: Y, yaw: Math.PI, uniform: 'lightblue', hat: true, line: 'Thank you! Now walk through the arch.', role: 'arch', lane: i })
     // paths on the floor (blue chevrons)
-    for (let k = 0; k < 4; k++) box(0.4, 0.015, 0.14, 'blue', c - 1.8, Y + 0.03, -49.5 - k * 0.8, { rz: 0 })
+    // floor chevrons: the old height (top Y+0.0375) was UNDER the carpet plane at Y+0.04, so they never showed
+    for (let k = 0; k < 4; k++) box(0.4, 0.015, 0.14, 'blue', c - 1.8, Y + 0.065, -49.5 - k * 0.8, { rz: 0 })
 
     // ---- suitcase on belt (hidden until used) -----------------------------------------------------------
     const bag = makeSuitcase('#1f8a4c')

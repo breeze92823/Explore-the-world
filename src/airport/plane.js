@@ -20,7 +20,7 @@ import {
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { RAPIER, addFixed } from '../physics.js'
 import { mulberry32 } from '../textures.js'
-import { bins, ball, box, canvasSign, colBox, cyl, mat, plane, roundRect, tiledMat, SIGN_FONT } from './kit.js'
+import { bevelBox, bins, ball, box, canvasSign, colBox, cyl, mat, plane, roundRect, tiledMat, SIGN_FONT } from './kit.js'
 
 // PHASE 3: the jet bridge and the aircraft cabin. They live in their own pocket of the world at
 // CABIN.x (far east of the terminal) so nothing else shares the space. Layout (local metres, +Z is
@@ -40,6 +40,7 @@ const CEIL = 2.4
 
 // ---- local helpers (cabin coordinates -> world) --------------------------------------------
 const B = (w, h, d, m, x, y, z, o) => box(w, h, d, m, OX + x, y, OZ + z, o)
+const BB = (w, h, d, m, x, y, z, o) => bevelBox(w, h, d, m, OX + x, y, OZ + z, o) // chamfered
 const CB = (x0, y0, z0, x1, y1, z1) => colBox(OX + x0, y0, OZ + z0, OX + x1, y1, OZ + z1)
 const CYL = (r, h, m, x, y, z, o) => cyl(r, h, m, OX + x, y, OZ + z, o)
 const BALL = (r, m, x, y, z, o) => ball(r, m, OX + x, y, OZ + z, o)
@@ -294,6 +295,7 @@ export function buildPlane(scene, ctx) {
     bridgeEntry: { x: OX, y: 0.05, z: OZ + 40, facing: Math.PI },
     doorZ: OZ + REAR,
     shake: 0,
+    turb: 0, // extra shake from in-flight turbulence (inflight.js)
     pitch: 0,
     seats,
     bounds: { x0: OX - 3, x1: OX + 3, z0: OZ + FRONT, z1: OZ + 42 },
@@ -365,7 +367,7 @@ export function buildPlane(scene, ctx) {
   for (const sx of [-1, 1]) {
     B(0.04, 0.01, L - 1.2, PATH_GREEN, sx * 0.8, 0.06, zm)
     B(0.06, 1.8, L, C.cabin, sx * (WALL - 0.03), 0.9, zm, { cast: true })
-    B(0.08, 0.5, L, C.grey, sx * (WALL - 0.04), 0.25, zm)
+    B(0.07, 0.5, L, C.grey, sx * (WALL - 0.045), 0.25, zm)
     B(0.12, 2.9, L + 0.2, C.white, sx * (WALL + 0.12), 1.45, zm, { cast: true }) // hull skin (shadow caster)
     B(1.15, 0.28, L, C.cabin, sx * 1.72, 2.28, zm, { cast: true })
     B(0.34, 0.02, L, C.cabin, sx * 1.05, 2.275, zm, { rz: sx * -0.9 })
@@ -428,7 +430,7 @@ export function buildPlane(scene, ctx) {
         list.push(p)
       }
       // window shades, a few half drawn
-      if (j % 4 === 1) B(0.03, 0.14 + (j % 3) * 0.09, 0.3, C.white, sx * (WALL - 0.045), 1.33 - ((j % 3) * 0.045), z)
+      if (j % 4 === 1) B(0.03, 0.14 + (j % 3) * 0.09, 0.3, C.white, sx * (WALL - 0.06), 1.33 - ((j % 3) * 0.045), z) // 1.5 cm proud of the wall panel
     }
   })
   const mkWin = (parts, material, order) => {
@@ -447,7 +449,7 @@ export function buildPlane(scene, ctx) {
   for (const sx of [-1, 1]) {
     for (let z = 17.2; z > -10.2; z -= 1.7) {
       const zc = z - 0.85
-      B(1.08, 0.36, 1.66, C.white, sx * 1.7, 1.97, zc)
+      BB(1.08, 0.36, 1.66, C.white, sx * 1.7, 1.97, zc, { r: 0.05 })
       B(1.08, 0.372, 0.012, C.dark, sx * 1.7, 1.97, zc + 0.84)
       B(0.5, 0.016, 0.03, C.dark, sx * 1.3, 1.788, zc)
       B(0.14, 0.012, 0.03, C.grey, sx * 1.62, 2.1, zc)
@@ -500,23 +502,26 @@ export function buildPlane(scene, ctx) {
   exitSign(-WALL + 0.08, 1.72, 3.0, Math.PI / 2)
   // overwing exit doors (outline on the walls)
   for (const sx of [-1, 1]) {
-    B(0.03, 1.55, 0.95, C.lightGrey, sx * (WALL - 0.045), 0.95, 3.0)
+    B(0.03, 1.55, 0.95, C.lightGrey, sx * (WALL - 0.06), 0.95, 3.0)
     B(0.045, 0.1, 0.5, RED_LED, sx * (WALL - 0.06), 1.0, 3.0)
   }
 
   // ---- seats --------------------------------------------------------------------------------------------
   const takenSeats = []
   function economySeat(x, z, side, k) {
-    B(0.4, 0.1, 0.44, C.navy, x, 0.42, z - 0.06)
-    B(0.4, 0.44, 0.09, C.navy, x, 0.68, z + 0.2)
-    B(0.38, 0.26, 0.115, C.red, x, 1.02, z + 0.2)
-    B(0.4, 0.02, 0.125, C.white, x, 0.885, z + 0.2)
-    B(0.03, 0.2, 0.1, C.navy, x - 0.2, 1.04, z + 0.14)
-    B(0.03, 0.2, 0.1, C.navy, x + 0.2, 1.04, z + 0.14)
+    // 126 seats. Bevelled cushion, back and headrest; the white headrest cover is a cloth that overlaps the
+    // headrest and stands 1.5 cm proud (it was a strip with the same width as the back: coplanar sides, and
+    // the red headrest was 5 mm off its front). Nothing here shares a plane with its neighbour.
+    BB(0.4, 0.1, 0.44, C.navy, x, 0.42, z - 0.06, { r: 0.025 })
+    BB(0.4, 0.44, 0.09, C.navy, x, 0.68, z + 0.2, { r: 0.02 })
+    BB(0.36, 0.24, 0.1, C.red, x, 1.02, z + 0.2, { r: 0.025 })
+    B(0.3, 0.1, 0.03, C.white, x, 1.04, z + 0.25)
+    B(0.03, 0.2, 0.1, C.navy, x - 0.195, 1.04, z + 0.14)
+    B(0.03, 0.2, 0.1, C.navy, x + 0.195, 1.04, z + 0.14)
     BALL(0.03, 'gold', x, 0.99, z + 0.272)
-    B(0.34, 0.26, 0.012, trayMat, x, 0.68, z + 0.254)
-    B(0.05, 0.02, 0.015, C.dark, x, 0.83, z + 0.266)
-    B(0.3, 0.1, 0.025, C.navy, x, 0.5, z + 0.262)
+    B(0.34, 0.26, 0.012, trayMat, x, 0.68, z + 0.258)
+    B(0.05, 0.02, 0.015, C.dark, x, 0.83, z + 0.27)
+    B(0.3, 0.1, 0.025, C.navy, x, 0.5, z + 0.268)
   }
   for (let i = 0; i < 21; i++) {
     const n = 30 - i
@@ -551,12 +556,12 @@ export function buildPlane(scene, ctx) {
     for (const side of [-1, 1]) {
       for (let k = 0; k < 2; k++) {
         const x = side * (k === 0 ? 1.225 : 1.875)
-        B(0.56, 0.12, 0.7, C.tan, x, 0.4, z - 0.02)
-        B(0.56, 0.8, 0.14, C.tan, x, 0.82, z + 0.32)
+        BB(0.56, 0.12, 0.7, C.tan, x, 0.4, z - 0.02, { r: 0.03 })
+        BB(0.56, 0.8, 0.14, C.tan, x, 0.82, z + 0.32, { r: 0.04 })
         B(0.36, 0.17, 0.1, C.white, x, 1.04, z + 0.24)
         B(0.62, 1.05, 0.06, C.navy, x, 0.78, z + 0.47)
-        B(0.5, 0.015, 0.065, C.gold, x, 1.3, z + 0.47)
-        B(0.5, 0.02, 0.07, CYAN, x, 1.275, z + 0.47)
+        B(0.5, 0.015, 0.09, C.gold, x, 1.3, z + 0.47) // trims 1.5 cm proud of the screen on each side (were 2.5 and 5 mm)
+        B(0.5, 0.02, 0.1, CYAN, x, 1.275, z + 0.47)
         B(0.04, 0.24, 0.5, C.dark, x + side * 0.28, 0.5, z - 0.05)
         const letter = side < 0 ? ['C', 'A'][k] : ['D', 'F'][k]
         const label = `${n}${letter}`
@@ -567,7 +572,7 @@ export function buildPlane(scene, ctx) {
         else ctx.interactables.push({ id: seat.id, kind: 'seat', x: OX + x, y: 1.0, z: OZ + z, radius: 1.3, verb: 'Sit', object: `Seat ${label} (Business)`, seat: { x: OX + x, y: 0, z: OZ + z, sitY: 0.46, yaw: Math.PI, label }, tray: { x: OX + x, y: 0.72, z: OZ + z - 0.5 }, exit: { x: OX + side * 0.3, y: 0.05, z: OZ + z }, cabinClass: 'business' })
       }
       B(0.05, 0.95, 1.2, C.navy, side * 0.93, 0.55, z)
-      B(0.05, 0.02, 1.2, C.gold, side * 0.93, 1.03, z)
+      B(0.07, 0.02, 1.24, C.gold, side * 0.93, 1.035, z) // cap rail 1 cm proud of the partition on every side
       B(0.04, 0.9, 1.0, C.navy, side * 1.55, 0.5, z - 0.05)
     }
   }
@@ -580,9 +585,9 @@ export function buildPlane(scene, ctx) {
   function galley(z0, z1, withTree) {
     const zc = (z0 + z1) / 2
     const d = z0 - z1
-    B(1.1, 0.9, d, C.white, -1.7, 0.45, zc)
+    BB(1.1, 0.9, d, C.white, -1.7, 0.45, zc, { r: 0.04 })
     B(1.12, 0.04, d + 0.02, C.steel, -1.7, 0.92, zc)
-    B(1.1, 0.8, d, C.white, -1.7, 1.75, zc)
+    BB(1.1, 0.8, d, C.white, -1.7, 1.75, zc, { r: 0.04 })
     for (let k = 0; k < 4; k++) {
       B(0.02, 0.1, 0.4, C.steel, -1.14, 0.7, zc - d / 2 + 0.3 + k * 0.55)
       B(0.02, 0.5, 0.012, C.dark, -1.14, 1.6, zc - d / 2 + 0.2 + k * 0.7)
@@ -605,7 +610,7 @@ export function buildPlane(scene, ctx) {
     }
     CB(-WALL, 0, z1, -1.1, 2.3, z0)
     // right side: lavatory doors
-    B(1.1, 2.2, d, C.cabin, 1.7, 1.1, zc)
+    BB(1.1, 2.2, d, C.cabin, 1.7, 1.1, zc, { r: 0.04 })
     B(0.04, 1.9, 0.75, C.lightGrey, 1.12, 0.97, zc - d / 4)
     B(0.04, 1.9, 0.75, C.lightGrey, 1.12, 0.97, zc + d / 4)
     B(0.03, 0.12, 0.08, RED_LED, 1.1, 1.45, zc - d / 4 + 0.2)
@@ -634,15 +639,16 @@ export function buildPlane(scene, ctx) {
   for (const sx of [-1, 1]) {
     B(0.1, 1.0, 11.8, C.lightGrey, sx * 1.2, 0.5, 28.3)
     for (let z = 22.8; z < 34; z += 0.6) B(0.03, 0.9, 0.06, C.grey, sx * 1.14, 0.5, z)
-    B(0.08, 0.5, 11.8, C.black, sx * 1.2, 0.0 + 1.05, 28.3)
-    B(0.06, 0.95, 11.8, 'glassTint', sx * 1.22, 1.55, 28.3)
-    for (let z = 22.8; z <= 34.1; z += 1.4) B(0.1, 1.15, 0.1, 'glassFrame', sx * 1.2, 1.55, z)
+    // glass 2 cm thick, frames 1 cm inside the base/roof rails, strips 5 cm short: no flush faces
+    B(0.08, 0.5, 11.7, C.black, sx * 1.2, 0.0 + 1.05, 28.3)
+    B(0.04, 0.95, 11.6, 'glassTint', sx * 1.22, 1.55, 28.3)
+    for (let z = 22.8; z <= 34.1; z += 1.4) B(0.06, 1.15, 0.1, 'glassFrame', sx * 1.2, 1.55, z)
     B(0.1, 0.5, 11.8, C.white, sx * 1.2, 2.25, 28.3)
     B(0.05, 0.05, 11.6, C.steel, sx * 1.12, 0.95, 28.3)
     // rotunda
     B(0.1, 1.0, 7.2, C.lightGrey, sx * 2.55, 0.5, 37.6)
-    B(0.06, 1.2, 7.0, 'glassTint', sx * 2.57, 1.6, 37.6)
-    for (let z = 34.2; z <= 41; z += 1.75) B(0.1, 1.3, 0.1, 'glassFrame', sx * 2.55, 1.6, z)
+    B(0.04, 1.2, 6.9, 'glassTint', sx * 2.56, 1.6, 37.6)
+    for (let z = 34.2; z <= 41; z += 1.75) B(0.08, 1.3, 0.1, 'glassFrame', sx * 2.55, 1.6, z)
     B(0.1, 0.45, 7.2, C.white, sx * 2.55, 2.38, 37.6)
     // step-in walls from rotunda to walkway
     B(1.3, 2.6, 0.12, C.white, sx * 1.8, 1.3, 34.1)
@@ -800,6 +806,35 @@ export function buildPlane(scene, ctx) {
       api.setSeatbelt(false)
     },
   }
+  // ---- landing cinematic: the ground comes back into the windows, touchdown bump, reverse thrust -----------
+  const ld = { on: false, t: 0, dur: 14, touched: false, done: false }
+  api.landing = {
+    get progress() {
+      return Math.min(1, ld.t / ld.dur)
+    },
+    get active() {
+      return ld.on
+    },
+    start(dur = 14) {
+      to.on = false
+      ld.on = true
+      ld.t = 0
+      ld.dur = dur
+      ld.touched = ld.done = false
+      winMats.L.sky.opacity = winMats.R.sky.opacity = 1
+      api.setSeatbelt(true)
+      emit('seatbelt-ding')
+      emit('landing-start')
+    },
+    stop() {
+      ld.on = false
+      ld.t = 0
+      api.shake = 0
+      api.pitch = 0
+      winMats.L.sky.opacity = winMats.R.sky.opacity = 0
+      api.setSeatbelt(false)
+    },
+  }
   const sm = (a, b, x) => {
     const t = Math.min(1, Math.max(0, (x - a) / (b - a)))
     return t * t * (3 - 2 * t)
@@ -839,6 +874,37 @@ export function buildPlane(scene, ctx) {
         emit('takeoff-complete')
       }
     }
+    if (ld.on) {
+      ld.t += dt
+      const p = Math.min(1, ld.t / ld.dur)
+      const speed = 0.01 + 1.7 * (1 - sm(0.5, 1, p))
+      winMats.L.gt.offset.x += speed * dt
+      winMats.R.gt.offset.x -= speed * dt
+      winMats.L.st.offset.x += 0.35 * dt
+      winMats.R.st.offset.x -= 0.35 * dt
+      const sky = 1 - sm(0.3, 0.5, p)
+      winMats.L.sky.opacity = winMats.R.sky.opacity = sky
+      const bump = Math.exp(-(((p - 0.5) / 0.05) ** 2))
+      let shake = 0.2 + 0.85 * bump + 0.3 * sm(0.5, 0.65, p) * (1 - sm(0.8, 1, p))
+      shake *= 0.9 + 0.1 * Math.sin(t * 31)
+      api.shake = shake
+      api.pitch = 0.05 * (1 - sm(0.4, 0.5, p)) - 0.04 * bump
+      for (const m of [winMats.L, winMats.R]) {
+        m.gt.offset.y = -api.pitch * 0.4
+        m.st.offset.y = -api.pitch * 0.4
+      }
+      if (!ld.touched && p > 0.5) {
+        ld.touched = true
+        emit('touchdown')
+      }
+      if (!ld.done && p >= 1) {
+        ld.done = true
+        emit('landing-complete')
+      }
+    }
+    // turbulence (inflight.js sets api.turb 0..1) shakes the cabin on top of the cinematics
+    if (!to.on && !ld.on) api.shake = 0
+    api.shake += api.turb
     // seat belt sign pulse while the plane moves
     blink += dt
     if (api.seatbeltOn) beltMat.color.setScalar(1.45 + 0.15 * Math.sin(blink * 6))

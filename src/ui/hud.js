@@ -60,10 +60,15 @@ export function createHud() {
   const coinsNum = el('span', '', '0')
   coins.append(coinsIco, coinsNum)
 
+  // Small action buttons under the coin chip (watch an ad for coins, open the leaderboard) and the FPS readout.
+  const side = el('div', 'hud-side')
+  const fps = el('div', 'hud-fps')
+  fps.hidden = true
+
   const bar = el('div', 'hud-bar')
   const prompt = el('div', 'hud-prompt')
   prompt.hidden = true
-  root.append(top, coins, bar, prompt)
+  root.append(top, coins, side, fps, bar, prompt)
 
   const layer = el('div', 'hud-modal-layer')
   const fade = el('div', 'hud-fade')
@@ -516,8 +521,39 @@ export function createHud() {
     return { close }
   }
 
+  // --- side buttons + fps -----------------------------------------------------------------
+  const sideBtns = new Map()
+  // setSideButton(id, { label, onClick } | null): adds, relabels or removes a button.
+  function setSideButton(id, spec) {
+    let b = sideBtns.get(id)
+    if (!spec) {
+      b?.remove()
+      sideBtns.delete(id)
+      return
+    }
+    if (!b) {
+      b = el('button', 'hud-side-btn')
+      b.addEventListener('pointerup', (e) => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return
+        play('ui-click')
+        safe(b._fn)
+      })
+      sideBtns.set(id, b)
+      side.append(b)
+    }
+    b._fn = spec.onClick
+    b.textContent = spec.label
+    b.disabled = !!spec.disabled
+  }
+  function setFps(text) {
+    fps.hidden = !text
+    if (text) fps.textContent = text
+  }
+
   setDirections(false)
   return {
+    setSideButton,
+    setFps,
     setObjective,
     setDirections,
     onDirections: (fn) => (dirFn = fn),

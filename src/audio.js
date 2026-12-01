@@ -10,6 +10,9 @@ let reverbSend = null
 let bufWhite = null
 let bufBrown = null
 let muted = false
+let breakMuted = false // an ad break is playing (Bloxity ads.onBreakStart)
+let masterVol = 1 // portal master_volume 0..1
+let musicVol = 1 // portal music_volume 0..1 (the ambience beds)
 let voices = 0
 const MAXV = 24
 let gestureHooked = false
@@ -60,11 +63,12 @@ function buildGraph() {
   comp.attack.value = 0.01
   comp.release.value = 0.25
   master = ctx.createGain()
-  master.gain.value = muted ? 0 : 0.85
+  master.gain.value = muted || breakMuted ? 0 : 0.85 * masterVol
   master.connect(comp)
   comp.connect(ctx.destination)
 
   bedBus = ctx.createGain()
+  bedBus.gain.value = musicVol
   emitBus = ctx.createGain()
   sfxBus = ctx.createGain()
   bedBus.connect(master)
@@ -188,6 +192,72 @@ function pulsedNoise(times, o) {
 
 // --- One-shot sound effects --------------------------------------------------------
 const SFX = {
+  // ---- in-flight (src/inflight.js): food, seat belt, turbulence ----
+  crunch(t, d, v) {
+    tone({ f: 240, f2: 110, t, dur: 0.06, vol: 0.14 * v, dest: d })
+    for (let i = 0; i < 5; i++) burst({ type: 'bandpass', freq: rnd(1800, 4800), q: rnd(1.5, 4), t: t + i * rnd(0.025, 0.06), dur: rnd(0.025, 0.05), vol: rnd(0.12, 0.22) * v, att: 0.001, dest: d })
+    return 0.35
+  },
+  chew(t, d, v) {
+    for (let i = 0; i < 3; i++) {
+      burst({ buf: bufBrown, type: 'lowpass', freq: rnd(500, 800), freq2: 260, q: 1.2, t: t + i * 0.17, dur: 0.12, vol: 0.2 * v, att: 0.012, dest: d })
+      tone({ f: rnd(130, 170), f2: 90, t: t + i * 0.17, dur: 0.1, vol: 0.05 * v, dest: d })
+    }
+    return 0.6
+  },
+  slurp(t, d, v) {
+    burst({ type: 'bandpass', freq: 500, freq2: 2600, q: 2.2, t, dur: 0.55, vol: 0.2 * v, att: 0.04, dest: d })
+    for (let i = 0; i < 6; i++) tone({ f: rnd(500, 1100), f2: rnd(1200, 1800), t: t + 0.05 + i * 0.07, dur: 0.04, vol: 0.03 * v, dest: d })
+    return 0.7
+  },
+  sip(t, d, v) {
+    burst({ type: 'bandpass', freq: 1500, freq2: 3200, q: 2.5, t, dur: 0.2, vol: 0.12 * v, att: 0.02, dest: d })
+    tone({ f: 210, f2: 95, t: t + 0.25, dur: 0.14, vol: 0.14 * v, dest: d })
+    return 0.5
+  },
+  fizzy(t, d, v) {
+    burst({ type: 'highpass', freq: 5000, t, dur: 0.5, vol: 0.1 * v, att: 0.02, dest: d })
+    tone({ f: 210, f2: 95, t: t + 0.4, dur: 0.14, vol: 0.12 * v, dest: d })
+    return 0.7
+  },
+  creamy(t, d, v) {
+    burst({ buf: bufBrown, type: 'lowpass', freq: 900, freq2: 400, q: 0.8, t, dur: 0.3, vol: 0.2 * v, att: 0.03, dest: d })
+    tone({ f: 330, f2: 260, t, dur: 0.2, vol: 0.04 * v, dest: d })
+    return 0.4
+  },
+  'seat-belt'(t, d, v) {
+    burst({ type: 'bandpass', freq: 2400, q: 3, t, dur: 0.03, vol: 0.2 * v, dest: d })
+    burst({ type: 'bandpass', freq: 1300, q: 3, t: t + 0.09, dur: 0.05, vol: 0.28 * v, dest: d })
+    tone({ f: 180, f2: 110, t: t + 0.09, dur: 0.07, vol: 0.12 * v, dest: d })
+    return 0.3
+  },
+  'seat-belt-open'(t, d, v) {
+    burst({ type: 'bandpass', freq: 1800, q: 2.5, t, dur: 0.05, vol: 0.22 * v, dest: d })
+    burst({ type: 'highpass', freq: 3000, t: t + 0.06, dur: 0.08, vol: 0.08 * v, dest: d })
+    return 0.25
+  },
+  turbulence(t, d, v) {
+    burst({ buf: bufBrown, type: 'lowpass', freq: 160, freq2: 320, q: 0.6, t, dur: 2.2, vol: 0.5 * v, att: 0.3, dest: d })
+    burst({ buf: bufBrown, type: 'lowpass', freq: 220, freq2: 90, q: 0.6, t: t + 2.0, dur: 2.0, vol: 0.4 * v, att: 0.2, dest: d })
+    return 4.2
+  },
+  'tray-down'(t, d, v) {
+    burst({ type: 'bandpass', freq: 1300, q: 1.8, t, dur: 0.06, vol: 0.2 * v, dest: d })
+    tone({ f: 150, f2: 80, t, dur: 0.1, vol: 0.14 * v, dest: d })
+    bell(2093, t + 0.12, 0.4, 0.03 * v, d)
+    return 0.6
+  },
+  yum(t, d, v) {
+    tone({ type: 'triangle', f: 659, t, dur: 0.12, vol: 0.1 * v, dest: d })
+    tone({ type: 'triangle', f: 880, t: t + 0.1, dur: 0.12, vol: 0.1 * v, dest: d })
+    tone({ type: 'triangle', f: 1175, t: t + 0.2, dur: 0.3, vol: 0.1 * v, dest: d })
+    return 0.6
+  },
+  shutter(t, d, v) {
+    burst({ type: 'bandpass', freq: 3200, q: 2, t, dur: 0.03, vol: 0.25 * v, dest: d })
+    burst({ type: 'bandpass', freq: 1800, q: 2, t: t + 0.07, dur: 0.05, vol: 0.22 * v, dest: d })
+    return 0.2
+  },
   'ui-click'(t, d, v) {
     tone({ f: 1900, f2: 1200, t, dur: 0.05, vol: 0.12 * v, dest: d })
     burst({ type: 'highpass', freq: 3000, t, dur: 0.02, vol: 0.05 * v, dest: d })
@@ -371,12 +441,12 @@ const bed = {} // name -> { gain }
 const ZONE_MIX = {
   //            wind traffic room crowd hvac mach
   outside: { wind: 1, traffic: 1, room: 0, crowd: 0, hvac: 0, mach: 0 },
-  hall: { wind: 0.04, traffic: 0.08, room: 1, crowd: 1, hvac: 0.6, mach: 0 },
-  upper: { wind: 0, traffic: 0.03, room: 0.9, crowd: 0.8, hvac: 0.7, mach: 0.3 },
-  security: { wind: 0, traffic: 0.02, room: 0.9, crowd: 0.7, hvac: 0.6, mach: 0.8 },
-  airside: { wind: 0, traffic: 0.02, room: 1, crowd: 0.9, hvac: 0.6, mach: 0 },
+  hall: { wind: 0, traffic: 0, room: 1, crowd: 1, hvac: 0.6, mach: 0 },
+  upper: { wind: 0, traffic: 0, room: 0.9, crowd: 0.8, hvac: 0.7, mach: 0.3 },
+  security: { wind: 0, traffic: 0, room: 0.9, crowd: 0.7, hvac: 0.6, mach: 0.8 },
+  airside: { wind: 0, traffic: 0, room: 1, crowd: 0.9, hvac: 0.6, mach: 0 },
 }
-const BED_LEVEL = { wind: 0.5, traffic: 0.35, room: 0.4, crowd: 0.16, hvac: 0.1, mach: 0.18 }
+const BED_LEVEL = { wind: 0, traffic: 0.35, room: 0, crowd: 0, hvac: 0, mach: 0 }
 
 function loopSrc(buf, rate = 1) {
   const s = ctx.createBufferSource()
@@ -521,9 +591,7 @@ function thump(t, f, vol) {
 }
 const STEP = {
   snow(t, k) {
-    burst({ type: 'highpass', freq: 2400 * k, q: 0.7, t, dur: 0.1, vol: 0.2, att: 0.01, dest: sfxBus })
-    burst({ type: 'bandpass', freq: 4200 * k, q: 1.2, t: t + 0.03, dur: 0.07, vol: 0.12, dest: sfxBus })
-    thump(t, 95, 0.07)
+    thump(t, 95, 0.05) // no wind/hiss, just a soft step
   },
   tile(t, k) {
     burst({ type: 'bandpass', freq: 3200 * k, q: 2.2, t, dur: 0.035, vol: 0.2, att: 0.001, dest: sfxBus })
@@ -779,11 +847,30 @@ export function initAudio() {
   } catch (_) {}
 }
 
+function applyMaster() {
+  try {
+    if (master) master.gain.setTargetAtTime(muted || breakMuted ? 0 : 0.85 * masterVol, ctx.currentTime, 0.05)
+    if (muted || breakMuted) window.speechSynthesis?.cancel()
+  } catch (_) {}
+}
 export function setMuted(m) {
   muted = !!m
+  applyMaster()
+}
+// Ad breaks mute everything until they end.
+export function setBreakMuted(m) {
+  breakMuted = !!m
+  applyMaster()
+}
+// Portal sliders, 0..100.
+export function setMasterVolume(v) {
+  masterVol = clamp(Number(v) / 100, 0, 1)
+  applyMaster()
+}
+export function setMusicVolume(v) {
+  musicVol = clamp(Number(v) / 100, 0, 1)
   try {
-    if (master) master.gain.setTargetAtTime(muted ? 0 : 0.85, ctx.currentTime, 0.05)
-    if (muted) window.speechSynthesis?.cancel()
+    if (bedBus) bedBus.gain.setTargetAtTime(musicVol, ctx.currentTime, 0.05)
   } catch (_) {}
 }
 export const isMuted = () => muted
@@ -791,7 +878,7 @@ export const isMuted = () => muted
 // --- Public: sfx / emitters / announce --------------------------------------------------
 export function playSfx(name, pos = null, opts = {}) {
   try {
-    if (!ctx || ctx.state !== 'running' || muted) return
+    if (!ctx || ctx.state !== 'running' || muted || breakMuted) return
     const fn = SFX[name]
     if (!fn) return
     const t = ctx.currentTime + 0.01
@@ -877,7 +964,7 @@ export function updateAudio(dt, s) {
       stepPhase += cadence * dt
       if (stepPhase >= 1) {
         stepPhase -= 1
-        const fn = STEP[s.surface] || STEP.tile
+        const fn = (s.surface === 'snow' && indoor ? STEP.tile : STEP[s.surface]) || STEP.tile
         const k = rnd(0.92, 1.08) * (stepAlt++ & 1 ? 1.04 : 0.97)
         fn(now + 0.005, k)
       }
@@ -905,7 +992,7 @@ export function updateAudio(dt, s) {
         burst({ type: 'bandpass', freq: 800, freq2: 1800, q: 0.5, t: now, dur: 9, vol: 0.03, att: 4, dest: bedBus })
       }
     } else if (indoor) {
-      if (timers.trolley <= 0) {
+      if (false && timers.trolley <= 0) {
         timers.trolley = rnd(5, 12)
         const a = rnd(0, Math.PI * 2)
         const d = rnd(10, 26)
@@ -915,7 +1002,7 @@ export function updateAudio(dt, s) {
         playSfx('suitcase-roll', rel, { volume: rnd(0.4, 0.9) })
       }
       if (zone === 'security' || zone === 'upper') {
-        if (timers.scan <= 0) {
+        if (false && timers.scan <= 0) {
           timers.scan = rnd(3, 8)
           const a = rnd(0, Math.PI * 2)
           const d = rnd(6, 18)
@@ -942,8 +1029,8 @@ export function updateAudio(dt, s) {
       const dy = e.pos.y - s.y
       const d2 = dx * dx + dy * dy + dz * dz
       const maxD = e.opts.distance ?? 70
-      if (cull) e.nodes.out.gain.setTargetAtTime(d2 > maxD * maxD ? 0 : e.opts.volume ?? 1, now, 0.2)
-      if (e.kind === 'cafe' && d2 < 900) {
+      if (cull) e.nodes.out.gain.setTargetAtTime(indoor || d2 > maxD * maxD ? 0 : e.opts.volume ?? 1, now, 0.2)
+      if (!indoor && e.kind === 'cafe' && d2 < 900) {
         e.clinkIn -= dt
         if (e.clinkIn <= 0) {
           e.clinkIn = rnd(2, 7)

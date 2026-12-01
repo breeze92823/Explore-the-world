@@ -44,12 +44,69 @@ class PlayerAnimator {
     this.idleTime = 0
     this.airTime = 0
     this.bank = 0
+    this.emote = null // { clip, t, blend } while an emote plays
+    this.emoteOut = {}
   }
 
   dispose() {
     this.rig.resetToBindPose()
     this.root.rotation.set(0, 0, 0)
     this.root.position.y = 0
+  }
+
+  // Plays an emote clip { len, loop, tracks: { Bone: [[t, xDeg, yDeg, zDeg], ...] } }.
+  playEmote(clip) {
+    if (!clip?.tracks || !(clip.len > 0)) return
+    this.emoteOut = {}
+    this.emote = { clip, t: 0, blend: 0 }
+  }
+
+  stopEmote() {
+    this.emote = null
+  }
+
+  get emoting() {
+    return !!this.emote
+  }
+
+  // Per-bone radian deltas for this frame (smoothstep between keys, clamped outside the key range,
+  // eased in over ~0.1 s), or null when no emote plays. Unknown bones are ignored by the rig.
+  sampleEmote(dt) {
+    const em = this.emote
+    if (!em) return null
+    em.t += dt
+    em.blend = Math.min(1, em.blend + dt / 0.1)
+    const { clip } = em
+    if (!clip.loop && em.t > clip.len) {
+      this.emote = null
+      return null
+    }
+    const time = clip.loop ? em.t % clip.len : em.t
+    const out = this.emoteOut
+    const k = (Math.PI / 180) * em.blend
+    for (const bone in clip.tracks) {
+      const keys = clip.tracks[bone]
+      if (!Array.isArray(keys) || !keys.length) continue
+      let a = keys[0]
+      let b = keys[keys.length - 1]
+      if (time <= a[0]) b = a
+      else if (time >= b[0]) a = b
+      else {
+        for (let i = 0; i < keys.length - 1; i++) {
+          if (time >= keys[i][0] && time <= keys[i + 1][0]) {
+            a = keys[i]
+            b = keys[i + 1]
+            break
+          }
+        }
+      }
+      const s = b[0] > a[0] ? ease(clamp((time - a[0]) / (b[0] - a[0]), 0, 1)) : 0
+      const r = out[bone] || (out[bone] = [0, 0, 0])
+      r[0] = lerp(a[1], b[1], s) * k
+      r[1] = lerp(a[2], b[2], s) * k
+      r[2] = lerp(a[3], b[3], s) * k
+    }
+    return out
   }
 
   // input: { grounded, speed, verticalVelocity, turn (-1..1) }
@@ -59,7 +116,7 @@ class PlayerAnimator {
     this.resolveState(dt, input)
     this.writePose(dt, input)
     this.blend(dt)
-    this.rig.applyPose(this.output)
+    this.rig.applyPose(this.output, this.sampleEmote(dt))
     this.applyVisual(dt, input)
   }
 

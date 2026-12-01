@@ -20,6 +20,10 @@ import { createGame } from './airport/game.js'
 import { makeSuitcase } from './airport/props.js'
 import { buildAirside } from './airport/airside.js'
 import { buildPlane } from './airport/plane.js'
+import { createCity } from './airport/city.js'
+import { createSeatScreen } from './seatScreen.js'
+import { createPhoto } from './photo.js'
+import { CITY_SITE } from './config.js'
 import { initAudio, playSfx, updateAudio } from './audio.js'
 import { createHud } from './ui/hud.js'
 import { createTools } from './ui/tools.js'
@@ -32,15 +36,21 @@ import { setNeonBloom } from './propkit.js'
 import { buildDefaultCharacter, loadBaseCharacter } from './avatar/character.js'
 import { applyProportions, attachEquippedAccessories } from './avatar/loader.js'
 import { disposeAnimator, makeAnimator } from './avatar/animator.js'
+import { createNet } from './net.js'
+import { encodeLook } from './avatar/share.js'
+import { createRemotePlayers } from './remotePlayers.js'
+import { installFeatures } from './features.js'
 
 // Boot order: Bloxity SDK -> renderer -> Rapier (async wasm) -> ground + sky + lighting,
 // player body -> avatar (async, swaps in when ready) -> loop. The SDK is optional at every step.
 let lighting = null
 let renderer = null
 let postfx = null
+let features = null // src/features.js: ads, leaderboards, chat bubbles, emotes
 
 // Settings come from the portal's settings menu (or their defaults offline).
 function applySetting(key, value) {
+  features?.applySetting?.(key, value)
   if (key === 'camera_sensitivity') setCameraSensitivity(value)
   else if (key === 'fullscreen') bloxity.requestFullscreen(value)
   else if (key === 'graphics_quality' && renderer) {
@@ -99,11 +109,14 @@ const security = buildSecurity(scene, ctx)
 setSignAtlas(false) // airside and the cabin manage their own sign canvases
 const airside = buildAirside(scene, ctx)
 const plane = buildPlane(scene, ctx)
+const city = createCity(scene) // the destination street: built on arrival, cleared on Fly Again
 setSignAtlas(true)
 const rand = mulberry32(555)
 ctx.npcs.push(
   ...walkers(rand, 6, [{ x0: -6, x1: 6, z0: -24, z1: -3 }, { x0: -40, x1: 40, z0: 3, z1: 7 }, { x0: -27.5, x1: -24.5, z0: -10, z1: 8 }, { x0: 24.5, x1: 27.5, z0: -10, z1: 8 }, { x0: -40, x1: 40, z0: -52, z1: -50.5 }], 0),
   ...walkers(rand, 3, [{ x0: -8, x1: 8, z0: -45, z1: -40 }], T.UP),
+  // pedestrians for the destination street (it only exists after landing; they stroll the sidewalks)
+  ...walkers(rand, 12, [-1, 1].flatMap((sd) => [{ x0: CITY_SITE.x + (sd < 0 ? -11 : 8.6), x1: CITY_SITE.x + (sd < 0 ? -8.6 : 11), z0: CITY_SITE.z + 2, z1: CITY_SITE.z + 70 }, { x0: CITY_SITE.x + (sd < 0 ? -11 : 8.6), x1: CITY_SITE.x + (sd < 0 ? -8.6 : 11), z0: CITY_SITE.z + 70, z1: CITY_SITE.z + 140 }]), CITY_SITE.y + 0.2),
 )
 bakeAll(scene) // merges every static prop per material
 bakeAtlasSigns(scene) // and every static sign into a few chunked meshes
@@ -157,8 +170,16 @@ const npcSys = createNpcs(scene, ctx.npcs)
 plane.onEvent = (name) => {
   if (name === 'seatbelt-ding') playSfx('chime')
   else if (name === 'liftoff') playSfx('boarding-chime')
+  else if (name === 'touchdown') playSfx('boarding-chime')
+  game?.onPlaneEvent(name)
 }
-const game = createGame({ scene, hud, ctx, npcs: npcSys, security, player, teleport: (x, y, z, facing) => { resetPlayer({ x, y, z }, facing); syncYawToPlayer() }, airside, plane, playerBag, bloxity, setSeated })
+let net = null // server link (src/net.js), created below once the game exists
+const game = createGame({ scene, hud, ctx, npcs: npcSys, security, player, teleport: (x, y, z, facing) => { resetPlayer({ x, y, z }, facing); syncYawToPlayer() }, airside, plane, city, playerBag, bloxity, setSeated, onChange: () => net?.markDirty(), onEvent: (name) => features?.onGameEvent?.(name) })
+
+// In-flight extras: the seat-back screen (T) and photo mode (K); the seat bar in inflight.js opens them.
+const seatScreen = createSeatScreen({ S: game.S, earn: game.earn, toast: game.inflight.toast })
+const photo = createPhoto({ S: game.S, playerGroup, toast: game.inflight.toast })
+Object.assign(game.extras, { openScreen: seatScreen.open, openPhoto: photo.open, isOpen: () => seatScreen.isOpen || photo.active, reset: () => { seatScreen.resetFlight(); photo.close() } })
 
 async function loadAvatar() {
   // The SDK fires twice per change (optimistic + confirmed); only the newest load may land.
@@ -171,9 +192,16 @@ async function loadAvatar() {
     if (mine !== generation) return
     applyProportions(group, bloxity.authState.user ? bloxity.getProportions() : null)
     setAvatar(group)
+    refreshLook()
   } finally {
     if (mine === generation) avatarReady = true
   }
+}
+
+// The look shared with the other players (net.js getAvatar): '' for guests.
+let lookJson = ''
+function refreshLook() {
+  lookJson = bloxity.authState.user ? encodeLook(bloxity.getEquippedAvatar(), bloxity.getProportions(), bloxity.getSkinTextureUrl()) : ''
 }
 
 let signedIn = null
@@ -185,8 +213,32 @@ bloxity.subscribeAuth((s) => {
   }
 })
 bloxity.onAvatarChanged(loadAvatar)
-bloxity.onProportionsChanged(() => applyProportions(avatar, bloxity.getProportions()))
+bloxity.onProportionsChanged(() => {
+  applyProportions(avatar, bloxity.getProportions())
+  refreshLook()
+})
 bloxity.onRespawnRequest(respawn)
+
+// --- Game server: progress save + other players ---------------------------------
+const remotes = createRemotePlayers(scene)
+let playtime = 0 // s with the game visible, added to the saved total
+let savedPlaytime = 0
+net = createNet({
+  getProgress: () => ({ ...game.snapshot(), playtime: Math.floor(savedPlaytime + playtime) }),
+  applyProgress: (doc) => {
+    savedPlaytime = Number.isFinite(doc?.playtime) ? doc.playtime : 0
+    playtime = 0
+    game.hydrate(doc)
+  },
+  getPose: () => ({ x: player.position.x, y: player.position.y, z: player.position.z, yaw: player.facing, speed: Math.hypot(player.velocity.x, player.velocity.z) }),
+  getAvatar: () => lookJson,
+  onRoster: { add: remotes.add, remove: remotes.remove, clear: remotes.clear },
+})
+setInterval(() => document.visibilityState === 'visible' && (playtime += 1), 1000)
+setInterval(() => net.markDirty(), 60000) // keeps playtime saved even when nothing else changes
+
+features = installFeatures({ hud, game, playerGroup, getAnimator: () => animator, remotes, player, inputState })
+for (const key of ['master_volume', 'music_volume', 'show_fps']) features.applySetting(key, bloxity.settings[key])
 
 // --- Modes + keys --------------------------------------------------------------
 onModeChanged((mode) => {
@@ -202,7 +254,10 @@ function audioState(p) {
   let zone = 'hall'
   let surface = 'tile'
   const inside = p.x > T.x0 && p.x < T.x1 && p.z < 0 && p.z > T.zB
-  if (p.x > 500) {
+  if (p.x > 1500) {
+    zone = 'outside' // the destination street
+    surface = 'pavement'
+  } else if (p.x > 500) {
     zone = 'airside'
     surface = 'carpet'
   } else if (p.z < T.zB) {
@@ -224,10 +279,12 @@ const clock = new Clock()
 let shownLoading = true
 let readySince = 0
 let inCabin = false
+let devFrame = null // dev-only per-frame draw-call capture (src/dev/zscan.js)
 
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.1) // clamp huge frames (tab switch, breakpoint)
   const elapsed = clock.elapsedTime
+  if (features?.paused) return postfx.render() // an ad break is playing: world frozen
 
   // sitting: movement stands you up again, otherwise the body is frozen in place
   if (seated) {
@@ -251,8 +308,8 @@ renderer.setAnimationLoop(() => {
   })
 
   // the cabin is only 2.2 m high: always first person in there
-  if (player.position.x > 500 !== inCabin) {
-    inCabin = player.position.x > 500
+  if ((player.position.x > 500 && player.position.x < 1500) !== inCabin) {
+    inCabin = player.position.x > 500 && player.position.x < 1500
     setMode(inCabin ? 'player' : 'character')
   }
   updateCamera(camera, dt)
@@ -261,6 +318,7 @@ renderer.setAnimationLoop(() => {
     camera.position.x += (Math.random() - 0.5) * 0.03 * plane.shake
     camera.position.y += (Math.random() - 0.5) * 0.03 * plane.shake
   }
+  photo.apply(camera, dt)
   terminal.update(dt, elapsed, player, npcSys.npcs.filter((n) => n.walk).map((n) => n.g.position))
   landside.update(dt, elapsed, player.position)
   security.update(dt, elapsed)
@@ -268,9 +326,13 @@ renderer.setAnimationLoop(() => {
   plane.update(dt, elapsed, player)
   npcSys.update(dt, elapsed, { x: p.x, y: p.y, z: p.z })
   game.update(dt, elapsed, player.facing)
+  remotes.update(dt)
+  features?.update(dt)
   updateAudio(dt, audioState(p))
   lighting.update(dt, playerGroup.position)
   postfx.render()
+  photo.afterRender(renderer.domElement)
+  devFrame?.()
 
   // Loading ends once the scene has drawn and the avatar has had its chance (max ~5 s).
   if (shownLoading) {
@@ -284,7 +346,10 @@ renderer.setAnimationLoop(() => {
 
 let quality = bloxity.settings.graphics_quality || DEFAULT_GRAPHICS
 createTools({ hud, renderer, game: { useItem: game.useItem, scene, camera }, getItems: game.items, setQuality: (q) => { quality = q; applySetting('graphics_quality', q) }, getQuality: () => quality, sfx: playSfx })
-window.addEventListener('beforeunload', bloxity.teardown)
+window.addEventListener('beforeunload', () => {
+  net.close()
+  bloxity.teardown()
+})
 
 // Dev-only console hook, e.g. __game.teleport(-24, 0, 6, Math.PI / 2)
 if (import.meta.env.DEV) {
@@ -292,5 +357,7 @@ if (import.meta.env.DEV) {
     resetPlayer({ x, y, z }, facing)
     syncYawToPlayer()
   }
-  window.__game = { player, scene, renderer, camera, postfx, bodies: bodyCount, toggleMode, teleport, game, ctx, hud, security, plane, airside }
+  window.__game = { player, scene, renderer, camera, postfx, bodies: bodyCount, toggleMode, teleport, game, ctx, hud, security, plane, airside, city, remotes, net }
+  // __zscan({ box }) Z-fighting scan, __drawStats() draw calls per frame
+  import('./dev/zscan.js').then((m) => { devFrame = m.installDevTools(renderer, scene) })
 }

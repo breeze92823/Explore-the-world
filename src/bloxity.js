@@ -381,3 +381,194 @@ export function requestFullscreen(on) {
     // Ignore.
   }
 }
+
+// --- Identity for the game server ------------------------------------------------
+// The JWT the server verifies with POST /v1/auth/game-token/verify; null for guests / no SDK.
+export function getToken() {
+  try {
+    return sdk()?.auth.getToken?.() || null
+  } catch {
+    return null
+  }
+}
+
+// Permanent Bloxity account id (user._id), '' for guests.
+export function getUserId() {
+  const u = authState.user
+  return u ? String(u._id ?? u.id ?? '') : ''
+}
+
+// --- Game features ----------------------------------------------------------
+// Tells the portal which optional features this game supports (e.g. 'emotes').
+export function registerFeature(name, version) {
+  try {
+    sdk()?.game?.registerFeature?.(name, version)
+  } catch {
+    // Ignore.
+  }
+}
+
+export function environment() {
+  try {
+    return sdk()?.environment?.() || null
+  } catch {
+    return null
+  }
+}
+
+// --- Player events: emotes -----------------------------------------------------
+export function onPlayerEvent(fn) {
+  try {
+    const off = sdk()?.player?.onEvent?.(fn)
+    return typeof off === 'function' ? off : () => {}
+  } catch {
+    return () => {}
+  }
+}
+
+// The emote catalogue (id -> { clip: { len, loop, tracks } }), fetched once.
+let emoteCatalogue = null
+export async function getEmote(id) {
+  try {
+    if (!emoteCatalogue) {
+      const api = environment()?.apiUrl
+      if (!api) return null
+      const res = await fetch(`${api.replace(/\/$/, '')}/v1/avatar/emotes`)
+      if (!res.ok) return null
+      const data = await res.json()
+      const list = Array.isArray(data) ? data : data?.emotes ?? []
+      emoteCatalogue = new Map(list.map((e) => [String(e.id), e]))
+    }
+    return emoteCatalogue.get(String(id)) ?? null
+  } catch {
+    return null
+  }
+}
+
+// --- Chat bubbles ---------------------------------------------------------------
+// fn(message) for every chat line; subscribing is the opt-in. { userId, username, text, isGif, at, isLocalPlayer }
+export function onChatMessage(fn) {
+  try {
+    const off = sdk()?.chat?.onMessage?.(fn)
+    return typeof off === 'function' ? off : () => {}
+  } catch {
+    return () => {}
+  }
+}
+// Draws a speech bubble over `target` (a three.js Object3D); returns { remove() } or null.
+export function attachChatBubble(THREE, target, message) {
+  try {
+    const SDK = sdk()
+    if (!SDK?.chat?.attachBubble) return null
+    return SDK.chat.attachBubble(THREE, target, SDK.chat.bubbleText?.(message) ?? message.text, { seconds: 4, height: 2.6, scale: 0.55 }) || null
+  } catch {
+    return null
+  }
+}
+
+// --- Ads ------------------------------------------------------------------------------
+// The platform draws every ad itself. onBreak(kind-start) must pause + mute the game; onEnd resumes it.
+export function onAdBreak(onStart, onEnd) {
+  const offs = []
+  try {
+    const ads = sdk()?.ads
+    if (ads?.onBreakStart) offs.push(ads.onBreakStart((b) => onStart?.(b)))
+    if (ads?.onBreakEnd) offs.push(ads.onBreakEnd((b) => onEnd?.(b)))
+  } catch {
+    // Ignore.
+  }
+  return () => offs.forEach((off) => typeof off === 'function' && off())
+}
+export function adsAvailable() {
+  try {
+    return !!sdk()?.ads?.isAvailable?.()
+  } catch {
+    return false
+  }
+}
+// Resolves { status } and never rejects. Grant only when status === 'completed'.
+export async function showRewardedAd(placement) {
+  try {
+    const res = await sdk()?.ads?.showRewarded?.(placement)
+    return res && typeof res === 'object' ? res : { status: 'error' }
+  } catch {
+    return { status: 'error' }
+  }
+}
+// Declares the screens that can carry banner ads (once, after init).
+export function declareAdScreens(screens) {
+  try {
+    sdk()?.ads?.declareScreens?.(screens)
+  } catch {
+    // Ignore.
+  }
+}
+let adScreen = null
+export function showAdScreen(type) {
+  try {
+    adScreen?.hide?.()
+    adScreen = sdk()?.ads?.screen?.(type) || null
+  } catch {
+    adScreen = null
+  }
+}
+export function hideAdScreen() {
+  try {
+    adScreen?.hide?.()
+    sdk()?.ads?.hideScreen?.()
+  } catch {
+    // Ignore.
+  }
+  adScreen = null
+}
+
+// --- Leaderboards -------------------------------------------------------------------------
+export function defineLeaderboards(boards) {
+  try {
+    sdk()?.leaderboard?.define?.(boards)
+  } catch {
+    // Ignore.
+  }
+}
+export function submitScore(id, score) {
+  try {
+    const p = sdk()?.leaderboard?.submit?.(id, score)
+    p?.catch?.(() => {})
+  } catch {
+    // Ignore.
+  }
+}
+export function openLeaderboard(id) {
+  try {
+    return !!sdk()?.leaderboard?.open?.(id)
+  } catch {
+    return false
+  }
+}
+export function leaderboardSupported() {
+  try {
+    return !!sdk()?.leaderboard?.isSupported?.()
+  } catch {
+    return false
+  }
+}
+
+// --- Ribbons (badges): the portal draws the popup; the server awards them -------------------------
+export function onBadgeEarned(fn) {
+  try {
+    const off = sdk()?.badges?.onEarned?.(fn)
+    return typeof off === 'function' ? off : () => {}
+  } catch {
+    return () => {}
+  }
+}
+
+// --- Social ------------------------------------------------------------------------------
+// A link friends can open to land in this room; '' without the SDK.
+export function inviteLink(roomId) {
+  try {
+    return sdk()?.social?.getInviteFriendsLink?.(roomId ? { roomId } : undefined) || ''
+  } catch {
+    return ''
+  }
+}
