@@ -1,0 +1,271 @@
+/* HUD (ui/hud.js). z-index: touch 10, HUD 20, modals 30, fade 40. */
+.hud, .hud-modal-layer, .hud-fade {
+  --blue: #3b82f6;
+  --blue-d: #2563eb;
+  --green: #22c55e;
+  --ink: rgba(15, 20, 32, 0.82);
+  --ink-2: rgba(15, 20, 32, 0.94);
+  --grey: #b4bccb;
+  --line: rgba(255, 255, 255, 0.14);
+  --gold: #f5b82e;
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+  font-family: 'Fredoka', system-ui, sans-serif;
+  color: #fff;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.hud {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+  --top: calc(var(--safe-t) + 12px);
+}
+.hud[hidden] { display: none; }
+.hud * { box-sizing: border-box; }
+.hud svg, .hud-modal-layer svg { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.hud button, .hud-modal-layer button { font-family: inherit; color: inherit; touch-action: manipulation; cursor: pointer; }
+
+/* --- Objective bar --------------------------------------------------------------- */
+.hud-top {
+  position: absolute;
+  top: var(--top);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(94vw, 620px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.hud-obj {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  padding: 6px 8px 6px 6px;
+  background: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+  pointer-events: auto;
+}
+.hud-obj[hidden], .hud-card[hidden], .hud-steps[hidden] { display: none; }
+.hud-obj-icon {
+  width: 38px; height: 38px; border-radius: 50%;
+  background: var(--blue); display: grid; place-items: center; font-size: 22px; flex: none;
+}
+.hud-obj-text { display: flex; align-items: baseline; gap: 10px; min-width: 0; flex-wrap: wrap; row-gap: 0; }
+.hud-obj-title { font-weight: 700; font-size: 17px; white-space: nowrap; }
+.hud-obj-sub { color: var(--grey); font-size: 14px; font-weight: 500; }
+.hud-dir {
+  min-height: 44px; padding: 0 16px; border-radius: 999px; border: 0;
+  background: rgba(255, 255, 255, 0.12); font-weight: 600; font-size: 14px;
+  display: flex; align-items: center; gap: 6px; white-space: nowrap; flex: none;
+}
+.hud-dir.on { background: var(--blue); }
+.hud-dir[hidden] { display: none; }
+.hud-dir svg { font-size: 16px; }
+
+/* --- Cards ------------------------------------------------------------------------ */
+.hud-card {
+  display: flex; align-items: center; gap: 12px;
+  width: min(94vw, 430px);
+  padding: 10px 12px;
+  background: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  pointer-events: auto;
+  animation: hud-pop 0.25s ease-out;
+}
+.hud-card-icon { width: 42px; height: 42px; border-radius: 12px; background: var(--blue); display: grid; place-items: center; font-size: 24px; flex: none; }
+.hud-card.success .hud-card-icon { background: var(--green); }
+.hud-card-text { flex: 1; min-width: 0; }
+.hud-card-title { font-weight: 700; font-size: 16px; }
+.hud-card-body { color: var(--grey); font-size: 13.5px; line-height: 1.25; font-weight: 500; }
+.hud-card-btn { min-height: 44px; padding: 0 18px; border: 0; border-radius: 999px; background: var(--blue); font-weight: 600; font-size: 14px; flex: none; }
+.hud-card-btn:active { background: var(--blue-d); }
+@keyframes hud-pop { from { opacity: 0; transform: translateY(-8px) scale(0.97); } to { opacity: 1; transform: none; } }
+
+/* --- Steps ------------------------------------------------------------------------ */
+.hud-steps {
+  display: flex; gap: 6px; padding: 6px; background: var(--ink); border: 1px solid var(--line);
+  border-radius: 16px; pointer-events: none;
+}
+.hud-step { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 11px; opacity: 0.55; font-size: 12.5px; font-weight: 600; }
+.hud-step.active { opacity: 1; background: rgba(59, 130, 246, 0.35); outline: 2px solid var(--blue); }
+.hud-step.done { opacity: 0.9; }
+.hud-step.done .hud-step-n { background: var(--green); }
+.hud-step-n { width: 22px; height: 22px; border-radius: 50%; background: rgba(255, 255, 255, 0.2); display: grid; place-items: center; font-size: 13px; flex: none; }
+.hud-step svg { font-size: 16px; }
+
+/* --- Coins ------------------------------------------------------------------------ */
+.hud-coins {
+  position: absolute;
+  top: var(--top);
+  right: calc(var(--safe-r) + 12px);
+  display: flex; align-items: center; gap: 8px;
+  height: 46px; padding: 4px 16px 4px 4px;
+  background: var(--ink); border: 1px solid var(--line); border-radius: 999px;
+  font-weight: 700; font-size: 17px; font-variant-numeric: tabular-nums;
+}
+.hud-coins-ico { width: 38px; height: 38px; border-radius: 50%; background: #14224a; display: grid; place-items: center; font-size: 22px; }
+.hud-coins.bump { animation: hud-bump 0.35s; }
+@keyframes hud-bump { 50% { transform: scale(1.1); } }
+/* Touch controls own the top-right corner (two 44px buttons). */
+.touch-ui .hud-coins { right: calc(var(--safe-r) + 12px + 108px); }
+
+/* --- Hotbar ----------------------------------------------------------------------- */
+.hud-bar {
+  position: absolute; left: 50%; transform: translateX(-50%);
+  bottom: calc(var(--safe-b) + 10px);
+  display: flex; gap: 4px; pointer-events: auto; max-width: 96vw;
+}
+.hud-slot {
+  position: relative; min-width: 64px; min-height: 60px; padding: 14px 10px 6px;
+  background: rgba(15, 20, 32, 0.6); border: 3px solid transparent; border-radius: 6px;
+  font-size: 13px; font-weight: 500; line-height: 1.1; text-align: center; color: #e6eaf2;
+  display: grid; place-items: center;
+}
+.hud-slot.sel { border-color: #4f8cff; background: var(--ink-2); }
+.hud-slot-n { position: absolute; top: 3px; left: 6px; font-size: 11px; opacity: 0.85; }
+.touch-ui .hud-bar { bottom: calc(var(--safe-b) + 6px); left: 50%; }
+
+/* --- Prompt ----------------------------------------------------------------------- */
+.hud-prompt {
+  position: absolute; left: 50%; top: 58%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 12px;
+  padding: 8px 18px 8px 8px; background: var(--ink); border: 1px solid var(--line);
+  border-radius: 12px; pointer-events: none; min-height: 52px; border-width: 1px;
+  animation: hud-pop 0.15s ease-out;
+}
+.hud-prompt[hidden] { display: none; }
+.hud-key { width: 36px; height: 36px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.6); display: grid; place-items: center; font-weight: 700; font-size: 15px; }
+.hud-prompt-obj { color: var(--grey); font-size: 12.5px; line-height: 1; }
+.hud-prompt-verb { font-weight: 700; font-size: 17px; line-height: 1.2; }
+/* Touch: a big tappable button above the right-hand cluster. */
+.touch-ui .hud-prompt {
+  left: auto; transform: none; top: auto;
+  right: calc(var(--safe-r) + 12px);
+  bottom: calc(var(--safe-b) + clamp(190px, 48vmin, 250px));
+  pointer-events: auto; background: var(--blue); border-color: #fff; min-height: 60px; min-width: 130px;
+  padding: 8px 20px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4); touch-action: manipulation;
+}
+.touch-ui .hud-prompt .hud-key { display: none; }
+.touch-ui .hud-prompt-obj { color: #dbe7ff; }
+
+/* --- Fade ------------------------------------------------------------------------- */
+.hud-fade { position: fixed; inset: 0; z-index: 40; background: #000; opacity: 0; pointer-events: none; transition: opacity 0.25s; }
+
+/* --- Modals ----------------------------------------------------------------------- */
+.hud-modal-layer {
+  position: fixed; inset: 0; z-index: 30; display: none; align-items: center; justify-content: center;
+  background: rgba(5, 8, 16, 0.6); padding: calc(var(--safe-t) + 12px) calc(var(--safe-r) + 12px) calc(var(--safe-b) + 12px) calc(var(--safe-l) + 12px);
+  touch-action: none;
+}
+.hud-modal-layer.open { display: flex; }
+.hud-modal {
+  position: relative; width: min(100%, 560px); max-height: 100%; overflow: auto; overscroll-behavior: contain;
+  touch-action: pan-y; background: var(--ink-2); border: 1px solid var(--line); border-radius: 22px; padding: 18px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5); animation: hud-pop 0.2s ease-out;
+}
+.hud-modal.wide { width: min(100%, 720px); }
+.hud-x { position: absolute; top: 8px; right: 8px; width: 44px; height: 44px; border-radius: 50%; border: 0; background: rgba(255, 255, 255, 0.1); font-size: 20px; display: grid; place-items: center; }
+.hud-h { display: flex; align-items: center; gap: 12px; margin: 0 48px 12px 0; }
+.hud-h-ico { width: 44px; height: 44px; border-radius: 12px; background: var(--blue); display: grid; place-items: center; font-size: 26px; flex: none; }
+.hud-h-t { font-weight: 700; font-size: clamp(18px, 4.5vw, 22px); }
+.hud-h-s { color: var(--grey); font-size: 14px; }
+.hud-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.hud-choice {
+  display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 8px 14px; text-align: left;
+  background: rgba(255, 255, 255, 0.07); border: 2px solid transparent; border-radius: 14px; font-size: 16px; font-weight: 600; width: 100%;
+}
+.hud-choice.sel { border-color: var(--blue); background: rgba(59, 130, 246, 0.22); }
+.hud-choice:disabled { opacity: 0.4; }
+.hud-choice-main { flex: 1; min-width: 0; }
+.hud-choice-sub { color: var(--grey); font-size: 13px; font-weight: 500; }
+.hud-badge { padding: 2px 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.14); font-size: 12.5px; white-space: nowrap; }
+.hud-btn {
+  min-height: 48px; padding: 0 24px; border: 0; border-radius: 999px; background: var(--blue); font-weight: 700; font-size: 16px;
+}
+.hud-btn:active { background: var(--blue-d); }
+.hud-btn:disabled { opacity: 0.4; }
+.hud-btn.ghost { background: rgba(255, 255, 255, 0.12); }
+.hud-row { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; }
+
+/* --- Kiosk ------------------------------------------------------------------------ */
+.hud-kiosk { background: linear-gradient(#e9eef7, #cfd8e8); color: #12203a; border: 6px solid #232b3b; border-radius: 20px; }
+.hud-kiosk .hud-h-s { color: #50607e; }
+.hud-kiosk .hud-choice { background: #fff; color: #12203a; border-color: #c2cce0; }
+.hud-kiosk .hud-choice.sel { border-color: var(--blue); background: #e3eeff; }
+.hud-kiosk .hud-choice-sub { color: #50607e; }
+.hud-kiosk .hud-badge { background: #dfe6f3; }
+.hud-kiosk .hud-x { background: rgba(0, 0, 0, 0.08); color: #12203a; }
+.hud-kiosk .hud-btn.ghost { background: #d0d9ea; color: #12203a; }
+.hud-kiosk-main { text-align: center; padding: 8px 0 14px; }
+.hud-kiosk-main h3 { margin: 6px 0; font-size: clamp(20px, 5vw, 26px); }
+.hud-kiosk-main p { margin: 4px 0 12px; color: #50607e; }
+.hud-big-ico { font-size: 64px; color: var(--blue-d); display: inline-block; }
+.hud-bags { display: flex; gap: 10px; justify-content: center; margin: 8px 0 14px; }
+.hud-bags .hud-choice { width: 92px; min-height: 92px; flex-direction: column; justify-content: center; text-align: center; font-size: 28px; }
+.hud-bags .hud-choice small { font-size: 12.5px; font-weight: 500; }
+.hud-seats { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; max-width: 360px; margin: 6px auto 14px; }
+.hud-seat { min-height: 44px; border-radius: 8px; border: 2px solid #9fb0cf; background: #fff; color: #12203a; font-weight: 600; font-size: 13px; }
+.hud-seat.sel { background: var(--blue); color: #fff; border-color: var(--blue-d); }
+.hud-seat:disabled { background: #c2cad9; color: #8793ab; border-color: #c2cad9; }
+.hud-seat-gap { pointer-events: none; }
+.hud-progress { height: 14px; border-radius: 99px; background: #c2cce0; overflow: hidden; max-width: 320px; margin: 12px auto; }
+.hud-progress i { display: block; height: 100%; width: 0; background: var(--blue); transition: width 1.8s linear; }
+.hud-pass { display: inline-block; text-align: left; background: #fff; border-radius: 12px; padding: 12px 16px; border-left: 14px solid #d62839; box-shadow: 0 4px 10px rgba(0, 0, 0, 0.2); margin: 6px 0 12px; animation: hud-pop 0.4s; }
+.hud-pass b { font-size: 18px; }
+
+/* --- Shop ------------------------------------------------------------------------- */
+.hud-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.hud-item { background: rgba(255, 255, 255, 0.07); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 4px; align-items: center; text-align: center; }
+.hud-item-em { font-size: 38px; line-height: 1.1; }
+.hud-item-n { font-weight: 700; }
+.hud-item-d { color: var(--grey); font-size: 12.5px; min-height: 2.4em; }
+.hud-price { display: flex; align-items: center; gap: 6px; font-weight: 700; }
+.hud-coin { width: 14px; height: 14px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #ffe08a, var(--gold) 60%, #c88a10); display: inline-block; box-shadow: inset 0 0 0 2px rgba(150, 90, 0, 0.35); }
+.hud-item .hud-btn { min-height: 44px; padding: 0 18px; font-size: 15px; width: 100%; }
+.hud-wallet { margin-bottom: 10px; display: flex; align-items: center; gap: 6px; color: var(--grey); font-weight: 600; }
+
+/* --- Passport --------------------------------------------------------------------- */
+.hud-ppt { width: min(100%, 420px); background: #f4ecd8; color: #3b2f1c; padding: 16px; border-radius: 8px 18px 18px 8px; border-left: 10px solid #7a1220; }
+.hud-ppt .hud-h-t { color: #7a1220; }
+.hud-ppt .hud-h-s { color: #6f5d3c; }
+.hud-ppt .hud-x { background: rgba(0, 0, 0, 0.08); color: #3b2f1c; }
+.hud-ppt-cover { width: 120px; height: 160px; margin: 0 auto 10px; border-radius: 8px 14px 14px 8px; background: #8c1526; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: #f3d98a; font-weight: 700; letter-spacing: 0.1em; font-size: 14px; box-shadow: 0 4px 10px rgba(0, 0, 0, 0.3); }
+.hud-ppt-cover svg { font-size: 44px; }
+.hud-stamps { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; margin-top: 10px; }
+.hud-stamp { aspect-ratio: 1.2; border: 3px dashed #bba98a; border-radius: 12px; display: grid; place-items: center; text-align: center; font-size: 12.5px; color: #a8967a; padding: 4px; }
+.hud-stamp.full { border: 3px solid #b3202f; color: #b3202f; font-weight: 700; transform: rotate(-4deg); }
+.hud-stamp.full small { display: block; font-weight: 500; }
+
+@media (max-width: 640px), (max-height: 500px) {
+  .hud-obj-title { font-size: 15px; }
+  .hud-obj-sub { font-size: 12.5px; flex-basis: 100%; }
+  .hud-obj { border-radius: 24px; }
+  .hud-dir span { display: none; }
+  .hud-dir { padding: 0; width: 44px; justify-content: center; }
+  .hud-slot { min-width: 54px; min-height: 52px; padding: 12px 6px 4px; font-size: 11.5px; }
+  .hud-modal { padding: 14px; border-radius: 18px; }
+}
+@media (max-height: 500px) {
+  .hud-card { padding: 6px 10px; }
+  .hud-prompt { top: 50%; }
+  .hud-seats { gap: 4px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hud *, .hud-modal, .hud-progress i { animation: none !important; transition: none !important; }
+}

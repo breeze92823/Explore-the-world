@@ -1,0 +1,365 @@
+import {
+  BoxGeometry,
+  CanvasTexture,
+  Color,
+  CylinderGeometry,
+  DoubleSide,
+  Group,
+  Mesh,
+  MeshBasicMaterial,
+  MeshPhysicalMaterial,
+  MeshStandardMaterial,
+  PlaneGeometry,
+  RepeatWrapping,
+  SphereGeometry,
+  SRGBColorSpace,
+} from 'three'
+import { bake } from '../bake.js'
+import { RAPIER, addFixed } from '../physics.js'
+import { mulberry32, toTexture } from '../textures.js'
+
+// Shared building blocks for the airport: cached materials, canvas textures, and box/cylinder
+// helpers that build into world space. Static meshes go into one of two "bins" (casting / not
+// casting shadows) that are merged per material at the end (bakeAll), which keeps the whole
+// terminal to a few dozen draw calls. Colliders are created directly with `col`.
+
+export const bins = { cast: new Group(), flat: new Group() }
+const boxGeos = new Map()
+const boxGeo = (w, h, d) => {
+  const k = `${w}|${h}|${d}`
+  let g = boxGeos.get(k)
+  if (!g) boxGeos.set(k, (g = new BoxGeometry(w, h, d)))
+  return g
+}
+
+// ---- Materials ------------------------------------------------------------------------------
+const matCache = new Map()
+const std = (color, o = {}) => new MeshStandardMaterial({ color, roughness: 0.7, metalness: 0, ...o })
+
+function canvas(w, h) {
+  const c = document.createElement('canvas')
+  c.width = w
+  c.height = h
+  return c
+}
+
+// Large polished stone tiles with a faint grout grid (warm white, like the reference floor).
+function paintFloorTiles() {
+  const s = 512
+  const c = canvas(s, s)
+  const g = c.getContext('2d')
+  const rand = mulberry32(31)
+  g.fillStyle = '#e9e4de'
+  g.fillRect(0, 0, s, s)
+  for (let i = 0; i < 2600; i++) {
+    const v = 218 + Math.floor(rand() * 24)
+    g.fillStyle = `rgba(${v},${v - 4},${v - 10},0.28)`
+    g.fillRect(rand() * s, rand() * s, 2 + rand() * 6, 1 + rand() * 3)
+  }
+  g.strokeStyle = 'rgba(120,110,100,0.35)'
+  g.lineWidth = 3
+  g.strokeRect(0, 0, s, s)
+  g.strokeStyle = 'rgba(255,255,255,0.35)'
+  g.lineWidth = 1
+  g.strokeRect(4, 4, s - 8, s - 8)
+  return c
+}
+function paintCarpet(base = '#3c3f4a', speck = '#565a68') {
+  const s = 256
+  const c = canvas(s, s)
+  const g = c.getContext('2d')
+  const rand = mulberry32(77)
+  g.fillStyle = base
+  g.fillRect(0, 0, s, s)
+  for (let i = 0; i < 5000; i++) {
+    g.fillStyle = rand() < 0.5 ? speck : 'rgba(0,0,0,0.25)'
+    g.fillRect(rand() * s, rand() * s, 1.5, 1.5)
+  }
+  return c
+}
+function paintSlats() {
+  const w = 256
+  const h = 64
+  const c = canvas(w, h)
+  const g = c.getContext('2d')
+  const rand = mulberry32(5)
+  for (let i = 0; i < 8; i++) {
+    const y = (i * h) / 8
+    g.fillStyle = `rgb(${196 + rand() * 20},${148 + rand() * 18},${96 + rand() * 14})`
+    g.fillRect(0, y, w, h / 8 - 1.5)
+    g.fillStyle = 'rgba(70,40,10,0.35)'
+    g.fillRect(0, y + h / 8 - 1.5, w, 1.5)
+    for (let k = 0; k < 14; k++) {
+      g.fillStyle = 'rgba(90,55,20,0.14)'
+      g.fillRect(rand() * w, y + rand() * (h / 8 - 2), 20 + rand() * 60, 1)
+    }
+  }
+  return c
+}
+function paintPavers() {
+  const s = 512
+  const c = canvas(s, s)
+  const g = c.getContext('2d')
+  const rand = mulberry32(12)
+  g.fillStyle = '#9b948d'
+  g.fillRect(0, 0, s, s)
+  const bw = 64
+  const bh = 32
+  for (let y = 0; y < s / bh; y++) {
+    for (let x = -1; x < s / bw; x++) {
+      const ox = (y % 2) * (bw / 2)
+      const v = 150 + Math.floor(rand() * 40)
+      g.fillStyle = `rgb(${v + 10},${v},${v - 6})`
+      g.fillRect(x * bw + ox + 1.5, y * bh + 1.5, bw - 3, bh - 3)
+    }
+  }
+  return c
+}
+function paintAsphalt() {
+  const s = 256
+  const c = canvas(s, s)
+  const g = c.getContext('2d')
+  const rand = mulberry32(21)
+  g.fillStyle = '#4b4d55'
+  g.fillRect(0, 0, s, s)
+  for (let i = 0; i < 6000; i++) {
+    const v = 60 + Math.floor(rand() * 50)
+    g.fillStyle = `rgba(${v},${v},${v + 4},0.5)`
+    g.fillRect(rand() * s, rand() * s, 1.4, 1.4)
+  }
+  return c
+}
+function paintSnow() {
+  const s = 256
+  const c = canvas(s, s)
+  const g = c.getContext('2d')
+  const rand = mulberry32(8)
+  g.fillStyle = '#f2f5fa'
+  g.fillRect(0, 0, s, s)
+  for (let i = 0; i < 1800; i++) {
+    const v = 226 + Math.floor(rand() * 26)
+    g.fillStyle = `rgba(${v - 8},${v - 3},${v + 4},0.35)`
+    g.fillRect(rand() * s, rand() * s, 2 + rand() * 4, 2 + rand() * 4)
+  }
+  return c
+}
+
+const MAT = {
+  floor: () => std('#c9c4bc', { map: toTexture(paintFloorTiles(), { repeat: 1, srgb: true }), roughness: 0.32, metalness: 0.05 }),
+  carpet: () => std('#ffffff', { map: toTexture(paintCarpet(), { repeat: 1, srgb: true }), roughness: 0.95 }),
+  carpetBlue: () => std('#ffffff', { map: toTexture(paintCarpet('#27408b', '#3d5bb3'), { repeat: 1, srgb: true }), roughness: 0.95 }),
+  slats: () => std('#ffffff', { map: toTexture(paintSlats(), { repeat: 1, srgb: true }), roughness: 0.75 }),
+  pavers: () => std('#ffffff', { map: toTexture(paintPavers(), { repeat: 1, srgb: true }), roughness: 0.9 }),
+  asphalt: () => std('#ffffff', { map: toTexture(paintAsphalt(), { repeat: 1, srgb: true }), roughness: 0.95 }),
+  snow: () => std('#ffffff', { map: toTexture(paintSnow(), { repeat: 1, srgb: true }), roughness: 1 }),
+  wall: () => std('#d9d4cd', { roughness: 0.85 }),
+  wallWarm: () => std('#c9b9a4', { roughness: 0.85 }),
+  concrete: () => std('#b8b8b6', { roughness: 0.9 }),
+  white: () => std('#f4f4f2', { roughness: 0.5 }),
+  offwhite: () => std('#e6e2da', { roughness: 0.55 }),
+  steel: () => std('#2a2c31', { roughness: 0.4, metalness: 0.7 }),
+  steelLight: () => std('#a9afb8', { roughness: 0.32, metalness: 0.85 }),
+  black: () => std('#17181b', { roughness: 0.6 }),
+  charcoal: () => std('#34363d', { roughness: 0.7 }),
+  rubber: () => std('#101113', { roughness: 0.95 }),
+  wood: () => std('#b27a45', { roughness: 0.65 }),
+  woodDark: () => std('#6b4426', { roughness: 0.7 }),
+  oak: () => std('#d6a46c', { roughness: 0.6 }),
+  red: () => std('#c8202b', { roughness: 0.5 }),
+  darkRed: () => std('#6e1018', { roughness: 0.6 }),
+  blue: () => std('#2f6fe0', { roughness: 0.5 }),
+  navy: () => std('#12264f', { roughness: 0.55 }),
+  green: () => std('#1f8a4c', { roughness: 0.55 }),
+  yellow: () => std('#f7b500', { roughness: 0.5 }),
+  teal: () => std('#12a3b4', { roughness: 0.5 }),
+  grass: () => std('#456b3a', { roughness: 1 }),
+  leaf: () => std('#2f6b3a', { roughness: 0.9 }),
+  leafSnow: () => std('#e9eff7', { roughness: 0.95 }),
+  bark: () => std('#5b4129', { roughness: 1 }),
+  skin: () => std('#f2c79a', { roughness: 0.8 }),
+  gold: () => std('#d6a53a', { roughness: 0.3, metalness: 0.8 }),
+  glassFrame: () => std('#101216', { roughness: 0.5, metalness: 0.4 }),
+  glass: () =>
+    new MeshPhysicalMaterial({ color: '#cfe6f2', roughness: 0.04, metalness: 0, transparent: true, opacity: 0.2, side: DoubleSide, depthWrite: false, envMapIntensity: 1.4 }),
+  glassTint: () =>
+    new MeshPhysicalMaterial({ color: '#8fb4c8', roughness: 0.05, metalness: 0, transparent: true, opacity: 0.32, side: DoubleSide, depthWrite: false, envMapIntensity: 1.2 }),
+  light: () => new MeshBasicMaterial({ color: new Color('#fff6dc').multiplyScalar(1.4) }),
+  lightCool: () => new MeshBasicMaterial({ color: new Color('#e4f3ff').multiplyScalar(1.3) }),
+  screen: () => new MeshBasicMaterial({ color: '#0a1424' }),
+  cyan: () => new MeshBasicMaterial({ color: new Color('#33d4ff').multiplyScalar(1.3) }),
+  green_led: () => new MeshBasicMaterial({ color: new Color('#3dff7a').multiplyScalar(1.3) }),
+  red_led: () => new MeshBasicMaterial({ color: new Color('#ff3a3a').multiplyScalar(1.3) }),
+  xmasRed: () => std('#d01f2e', { roughness: 0.4 }),
+  xmasGreen: () => std('#0f5a2e', { roughness: 0.8 }),
+  xmasGold: () => new MeshBasicMaterial({ color: new Color('#ffc93c').multiplyScalar(1.25) }),
+  star: () => new MeshBasicMaterial({ color: new Color('#ffd23c').multiplyScalar(1.2) }),
+  starRed: () => new MeshBasicMaterial({ color: new Color('#ff3040').multiplyScalar(1.2) }),
+  starWhite: () => new MeshBasicMaterial({ color: new Color('#f4fbff').multiplyScalar(1.2) }),
+  cream: () => std('#efe4cf', { roughness: 0.7 }),
+  pink: () => std('#e96fa0', { roughness: 0.6 }),
+  purple: () => std('#6e4cc0', { roughness: 0.6 }),
+  orange: () => std('#ee7a2a', { roughness: 0.6 }),
+  taxi: () => std('#f2b705', { roughness: 0.35, metalness: 0.3 }),
+}
+export const mat = (name) => {
+  let m = matCache.get(name)
+  if (!m) {
+    if (!MAT[name]) throw new Error(`unknown material ${name}`)
+    matCache.set(name, (m = MAT[name]()))
+  }
+  return m
+}
+// A tiled floor material instance whose UVs cover `w` x `d` metres (repeat set per instance via cloned texture).
+export function tiledMat(name, w, d, tile = 3) {
+  const base = mat(name)
+  const m = base.clone()
+  m.map = base.map.clone()
+  m.map.needsUpdate = true
+  m.map.wrapS = m.map.wrapT = RepeatWrapping
+  m.map.repeat.set(w / tile, d / tile)
+  return m
+}
+
+// ---- Placement helpers ---------------------------------------------------------------------
+const toMat = (m) => (typeof m === 'string' ? mat(m) : m)
+const resolveBin = (o) => (o.cast ? bins.cast : bins.flat)
+
+// Axis-aligned (optionally yawed) box into a bin. pos = box centre.
+export function box(w, h, d, m, x, y, z, o = {}) {
+  const mesh = new Mesh(boxGeo(w, h, d), toMat(m))
+  mesh.position.set(x, y, z)
+  if (o.yaw) mesh.rotation.y = o.yaw
+  if (o.rx) mesh.rotation.x = o.rx
+  if (o.rz) mesh.rotation.z = o.rz
+  ;(o.parent || resolveBin(o)).add(mesh)
+  if (o.col) col(w / 2, h / 2, d / 2, x, y, z, o.yaw || 0)
+  return mesh
+}
+// Box defined by its min/max corners.
+export const slab = (m, x0, y0, z0, x1, y1, z1, o = {}) => box(x1 - x0, y1 - y0, z1 - z0, m, (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2, o)
+
+const cylGeos = new Map()
+export function cyl(r, h, m, x, y, z, o = {}) {
+  const seg = o.seg || 12
+  const k = `${r}|${h}|${seg}|${o.rTop ?? r}`
+  let g = cylGeos.get(k)
+  if (!g) cylGeos.set(k, (g = new CylinderGeometry(o.rTop ?? r, r, h, seg)))
+  const mesh = new Mesh(g, toMat(m))
+  mesh.position.set(x, y, z)
+  if (o.rx) mesh.rotation.x = o.rx
+  if (o.rz) mesh.rotation.z = o.rz
+  ;(o.parent || resolveBin(o)).add(mesh)
+  if (o.col) addFixed(RAPIER.ColliderDesc.cylinder(h / 2, r), { x, y, z })
+  return mesh
+}
+export function ball(r, m, x, y, z, o = {}) {
+  const mesh = new Mesh(new SphereGeometry(r, o.seg || 10, o.seg || 8), toMat(m))
+  mesh.position.set(x, y, z)
+  if (o.sy) mesh.scale.y = o.sy
+  ;(o.parent || resolveBin(o)).add(mesh)
+  return mesh
+}
+export const plane = (w, d, m, x, y, z, o = {}) => {
+  const mesh = new Mesh(new PlaneGeometry(w, d), toMat(m))
+  mesh.rotation.x = -Math.PI / 2
+  mesh.position.set(x, y, z)
+  mesh.receiveShadow = true
+  ;(o.parent || resolveBin(o)).add(mesh)
+  return mesh
+}
+
+// Fixed collider (centre + half extents, optional yaw).
+export function col(hx, hy, hz, x, y, z, yaw = 0) {
+  addFixed(RAPIER.ColliderDesc.cuboid(hx, hy, hz), { x, y, z }, yaw ? { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) } : null)
+}
+export const colBox = (x0, y0, z0, x1, y1, z1) => col((x1 - x0) / 2, (y1 - y0) / 2, (z1 - z0) / 2, (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2)
+
+// ---- Text / sign textures ------------------------------------------------------------------
+const fontJobs = []
+export const SIGN_FONT = '"Fredoka", "Segoe UI", system-ui, sans-serif'
+if (document.fonts?.load) document.fonts.load('600 64px Fredoka').then(() => fontJobs.forEach((f) => f())).catch(() => {})
+
+// Canvas-drawn sign plane. draw(ctx, w, h) paints it; repainted once the web font is ready.
+export function canvasSign(w, h, draw, { pxPerM = 128, emissive = true, parent = null } = {}) {
+  const c = canvas(Math.round(w * pxPerM), Math.round(h * pxPerM))
+  const tex = new CanvasTexture(c)
+  tex.colorSpace = SRGBColorSpace
+  tex.anisotropy = 8
+  const paint = () => {
+    const g = c.getContext('2d')
+    g.clearRect(0, 0, c.width, c.height)
+    draw(g, c.width, c.height)
+    tex.needsUpdate = true
+  }
+  paint()
+  fontJobs.push(paint)
+  const material = emissive ? new MeshBasicMaterial({ map: tex, transparent: true, toneMapped: false }) : new MeshStandardMaterial({ map: tex, transparent: true, roughness: 0.6 })
+  const mesh = new Mesh(new PlaneGeometry(w, h), material)
+  mesh.userData.repaint = paint
+  mesh.userData.canvas = c
+  mesh.userData.tex = tex
+  if (parent) parent.add(mesh)
+  return mesh
+}
+
+// A dark airport sign with a lit text, optional arrow glyph ('<' '>' '^').
+export function textSign(text, w, h, { bg = '#17181c', fg = '#ffffff', size = 0.62, arrow = null, align = 'center', radius = 0.12, border = null } = {}) {
+  return canvasSign(w, h, (g, cw, ch) => {
+    g.fillStyle = bg
+    roundRect(g, 0, 0, cw, ch, ch * radius)
+    g.fill()
+    if (border) {
+      g.strokeStyle = border
+      g.lineWidth = ch * 0.05
+      roundRect(g, ch * 0.03, ch * 0.03, cw - ch * 0.06, ch * 0.94, ch * radius)
+      g.stroke()
+    }
+    g.fillStyle = fg
+    g.font = `600 ${Math.round(ch * size)}px ${SIGN_FONT}`
+    g.textBaseline = 'middle'
+    const pad = ch * 0.35
+    const textX = align === 'left' ? pad + (arrow ? ch * 0.9 : 0) : cw / 2 + (arrow ? ch * 0.4 : 0)
+    g.textAlign = align === 'left' ? 'left' : 'center'
+    g.fillText(text, textX, ch * 0.53)
+    if (arrow) {
+      g.font = `700 ${Math.round(ch * 0.7)}px ${SIGN_FONT}`
+      g.textAlign = 'center'
+      const ax = align === 'left' ? pad + ch * 0.35 : pad + ch * 0.2
+      g.fillText({ '<': '←', '>': '→', '^': '↑', v: '↓' }[arrow] || arrow, ax, ch * 0.52)
+    }
+  })
+}
+export function roundRect(g, x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2)
+  g.beginPath()
+  g.moveTo(x + r, y)
+  g.arcTo(x + w, y, x + w, y + h, r)
+  g.arcTo(x + w, y + h, x, y + h, r)
+  g.arcTo(x, y + h, x, y, r)
+  g.arcTo(x, y, x + w, y, r)
+  g.closePath()
+}
+
+// Places a sign mesh in the world. yaw 0 faces +Z; Math.PI faces -Z; +PI/2 faces +X; -PI/2 faces -X.
+export function placeSign(sign, x, y, z, yaw = 0, parent = null) {
+  sign.position.set(x, y, z)
+  sign.rotation.y = yaw
+  ;(parent || bins.flat.parent || bins.flat).add(sign)
+  return sign
+}
+
+export function bakeAll(scene) {
+  const out = []
+  for (const [key, bin] of Object.entries(bins)) {
+    const baked = bake(bin, key === 'cast')
+    baked.traverse((o) => {
+      if (o.isMesh) {
+        o.receiveShadow = true
+        o.matrixAutoUpdate = false
+      }
+    })
+    scene.add(baked)
+    out.push(baked)
+  }
+  return out
+}
