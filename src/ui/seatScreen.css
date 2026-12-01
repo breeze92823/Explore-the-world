@@ -1,0 +1,57 @@
+/* Seat-back screen overlay (src/seatScreen.js). Above the HUD (20) and the seat bar (21), same layer as modals. */
+.ss-root {
+  position: fixed;
+  inset: 0;
+  z-index: 31;
+  display: grid;
+  place-items: center;
+  padding: calc(env(safe-area-inset-top, 0px) + 8px) calc(env(safe-area-inset-right, 0px) + 8px) calc(env(safe-area-inset-bottom, 0px) + 8px) calc(env(safe-area-inset-left, 0px) + 8px);
+  background: rgba(3, 6, 14, 0.78);
+  touch-action: none;
+}
+.ss-root[hidden] { display: none; }
+.ss-frame {
+  width: min(100%, 720px);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 18px;
+  background: #0c1220;
+  border: 3px solid #2b3550;
+  color: #fff;
+  font-family: Fredoka, system-ui, sans-serif;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+}
+.ss-top { display: flex; align-items: center; justify-content: space-between; }
+.ss-title { font-weight: 700; font-size: 14px; color: #9fb4ff; text-transform: lowercase; }
+.ss-x {
+  width: 44px; height: 44px; border-radius: 50%; border: 0; background: #1d2740; color: #fff; font-size: 18px; cursor: pointer;
+}
+.ss-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.ss-tab {
+  flex: 1 1 0;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  background: #151e33;
+  color: #cdd6ee;
+  font: 600 14px Fredoka, system-ui, sans-serif;
+  cursor: pointer;
+}
+.ss-tab.on { background: #3b82f6; color: #fff; border-color: #fff; }
+.ss-body { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.ss-canvas { width: 100%; height: auto; aspect-ratio: 16 / 9; max-height: 56vh; object-fit: contain; border-radius: 12px; background: #000; touch-action: none; }
+.ss-info { font-size: 14px; color: #cdd6ee; text-align: center; min-height: 20px; }
+.ss-pad { display: flex; gap: 10px; justify-content: center; }
+.ss-pad button {
+  min-width: 96px; min-height: 52px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.2);
+  background: #1d2740; color: #fff; font-size: 22px; touch-action: none; cursor: pointer;
+}
+.ss-pad button:active { background: #3b82f6; }
+@media (max-height: 460px) {
+  .ss-canvas { max-height: 46vh; }
+  .ss-tabs { flex-wrap: nowrap; }
+}

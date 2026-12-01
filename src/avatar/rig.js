@@ -4,7 +4,7 @@
 // resolved per bone into parent space at bind time, so player.glb's twisted limb
 // frames and the procedural fallback's identity frames pose identically. Every
 // write is rotation * restQuaternion, rebuilt each frame: nothing accumulates.
-import { Quaternion, Vector3 } from 'three'
+import { Euler, Quaternion, Vector3 } from 'three'
 
 export const BONE_NAMES = ['Rig1', 'Spine1', 'Spine2', 'Neck1', 'ArmL1', 'ArmL2', 'ArmR1', 'ArmR2', 'LegL1', 'LegL2', 'LegR1', 'LegR2']
 export const BONE_INDEX = Object.fromEntries(BONE_NAMES.map((n, i) => [n, i]))
@@ -81,6 +81,7 @@ export class PlayerRig {
       const toParent = referenceInverse.clone().multiply(parentWorld).invert()
       this.bindings.push({
         bone,
+        name,
         index: BONE_INDEX[name] * 3,
         rest: bone.quaternion.clone(),
         axisX: RIGHT.clone().applyQuaternion(toParent).normalize(),
@@ -90,22 +91,27 @@ export class PlayerRig {
     }
     this.q = new Quaternion()
     this.qa = new Quaternion()
+    this.qe = new Quaternion()
+    this.eu = new Euler()
   }
 
-  applyPose(pose) {
+  // `extra` (optional): { [boneName]: [x, y, z] } radians layered on top of the pose in the bone's
+  // own frame (emote clips, whose degree deltas are authored over the bind pose).
+  applyPose(pose, extra = null) {
     const v = pose.rotations
     for (const b of this.bindings) {
       const x = v[b.index]
       const y = v[b.index + 1]
       const z = v[b.index + 2]
-      if (Math.abs(x) < EPSILON && Math.abs(y) < EPSILON && Math.abs(z) < EPSILON) {
-        b.bone.quaternion.copy(b.rest)
-        continue
+      const e = extra?.[b.name]
+      if (Math.abs(x) < EPSILON && Math.abs(y) < EPSILON && Math.abs(z) < EPSILON) b.bone.quaternion.copy(b.rest)
+      else {
+        this.q.setFromAxisAngle(b.axisX, x)
+        if (Math.abs(y) >= EPSILON) this.q.premultiply(this.qa.setFromAxisAngle(b.axisY, y))
+        if (Math.abs(z) >= EPSILON) this.q.premultiply(this.qa.setFromAxisAngle(b.axisZ, z))
+        b.bone.quaternion.copy(this.q).multiply(b.rest)
       }
-      this.q.setFromAxisAngle(b.axisX, x)
-      if (Math.abs(y) >= EPSILON) this.q.premultiply(this.qa.setFromAxisAngle(b.axisY, y))
-      if (Math.abs(z) >= EPSILON) this.q.premultiply(this.qa.setFromAxisAngle(b.axisZ, z))
-      b.bone.quaternion.copy(this.q).multiply(b.rest)
+      if (e) b.bone.quaternion.multiply(this.qe.setFromEuler(this.eu.set(e[0], e[1], e[2], 'XYZ')))
     }
   }
 

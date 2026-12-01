@@ -16,7 +16,7 @@ import { RAPIER, addFixed } from '../physics.js'
 import { mulberry32, paintSoftDot, toTexture } from '../textures.js'
 import { playSfx } from '../audio.js'
 import { FORECOURT, T } from './layout.js'
-import { bins, box, canvasSign, col, cyl, mat, plane, tiledMat, textSign } from './kit.js'
+import { bevelBox, bins, box, canvasSign, col, cyl, mat, plane, tiledMat, textSign } from './kit.js'
 
 // Everything outside the glass: ground, road with drop-off and taxi bays, pavement, bollards,
 // trees, lamps, benches, a pond, parked and passing taxis, falling snow and the distant skyline.
@@ -61,6 +61,7 @@ export function tree(x, z, scale = 1, seed = 1, snowy = true) {
 
 function lamp(x, z, h = 8, facing = 1) {
   cyl(0.13, h, 'steel', x, h / 2, z, { seg: 8, cast: true, col: true })
+  cyl(0.24, 0.3, 'steelLight', x, 0.15, z, { seg: 8 }) // base collar
   box(0.16, 0.16, 2.2, 'steel', x, h, z + facing * 1.0)
   box(0.5, 0.12, 0.9, 'light', x, h - 0.12, z + facing * 2.0)
 }
@@ -68,7 +69,7 @@ function lamp(x, z, h = 8, facing = 1) {
 function bench(x, z, yaw = 0) {
   const c = Math.cos(yaw)
   const s = Math.sin(yaw)
-  const put = (w, h, d, m, ox, oy, oz) => box(w, h, d, m, x + ox * c + oz * s, oy, z - ox * s + oz * c, { yaw })
+  const put = (w, h, d, m, ox, oy, oz) => bevelBox(w, h, d, m, x + ox * c + oz * s, oy, z - ox * s + oz * c, { yaw, r: 0.02 })
   put(2.0, 0.08, 0.5, 'wood', 0, 0.48, 0)
   put(2.0, 0.5, 0.07, 'wood', 0, 0.85, -0.28)
   put(0.1, 0.48, 0.5, 'steel', -0.9, 0.24, 0)
@@ -77,7 +78,7 @@ function bench(x, z, yaw = 0) {
 }
 
 function planter(x, z, w = 3, d = 1.2) {
-  box(w, 0.7, d, 'offwhite', x, 0.35, z, { cast: true, col: true })
+  bevelBox(w, 0.7, d, 'offwhite', x, 0.35, z, { cast: true, col: true, r: 0.05 })
   const rand = mulberry32((x * 31 + z * 17) | 0)
   for (let i = 0; i < 3; i++) {
     const m = new Mesh(blobGeo, treeLeaf2)
@@ -162,12 +163,12 @@ export function buildLandside(scene) {
   for (let x = -86; x <= 86; x += 4) {
     if (x > -10 && x < 10) continue
     cyl(0.14, 0.95, 'black', x, 0.62, ROAD_Z0 - 0.5, { seg: 10, col: true })
-    cyl(0.145, 0.1, 'white', x, 0.95, ROAD_Z0 - 0.5, { seg: 10 })
+    cyl(0.165, 0.1, 'white', x, 0.95, ROAD_Z0 - 0.5, { seg: 10 }) // reflective band, 2.5 cm proud (was 5 mm: z-fought)
   }
-  // entrance floor mats on the pavement + steel drainage strips
+  // entrance floor mats on the pavement (pavers are at y 0.16) + steel drainage strips 10 cm shorter than the mat
   for (const dx of [-26, 0, 26]) {
-    box(7, 0.02, 3, 'charcoal', dx, 0.16, 2.0)
-    for (let i = 0; i < 6; i++) box(0.12, 0.05, 3, 'steelLight', dx - 3 + i * 1.2, 0.17, 2.0)
+    box(7, 0.03, 3, 'charcoal', dx, 0.175, 2.0)
+    for (let i = 0; i < 6; i++) box(0.12, 0.06, 2.9, 'steelLight', dx - 3 + i * 1.2, 0.17, 2.0)
   }
   // round tree grates / circular mats in the pavement (like the reference)
   for (let x = -40; x <= 44; x += 12) {
@@ -280,6 +281,9 @@ export function buildLandside(scene) {
       if (near && !c.lastNear) playSfx('taxi-pass', { x: c.car.position.x, y: 1, z: c.car.position.z })
       c.lastNear = near
     }
+    // no snow once you are past the terminal back wall (airside concourse) or in the cabin pocket
+    snow.visible = !(focus.x > 500 || focus.z < T.zB)
+    if (!snow.visible) return
     const a = geo.attributes.position
     for (let i = 0; i < count; i++) {
       let x = a.getX(i)

@@ -1,9 +1,9 @@
-import { BoxGeometry, Group, InstancedMesh, Matrix4, Mesh, PlaneGeometry, Quaternion, Vector3 } from 'three'
+import { BoxGeometry, Color, Float32BufferAttribute, Group, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, PlaneGeometry, Quaternion, Vector3 } from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { RAPIER, addFixed } from '../physics.js'
 import { playSfx, addEmitter } from '../audio.js'
 import { DOORS, DOOR_W, ESC, STAIRS, T } from './layout.js'
-import { ball, bins, box, col, colBox, cyl, mat, plane, slab, tiledMat } from './kit.js'
+import { ball, bevelBox, bins, box, col, colBox, cyl, disc, mat, plane, slab, tiledMat } from './kit.js'
 
 // The terminal shell: floors, the upper (security) floor, glass front and side walls, roof,
 // escalators (animated steps that carry the player), stairs and the sliding entrance doors.
@@ -47,9 +47,10 @@ export function buildTerminal(scene) {
     const inward = sx === x0 ? 1 : -1
     box(0.5, 1.0, -zB, 'wall', sx, 0.5, zB / 2, { cast: true })
     box(0.5, 1.0, mezzZ - zB, 'wall', sx, UP + 0.5, (zB + mezzZ) / 2, { cast: true })
-    box(0.12, H - 1, -zB, 'glass', sx, 1 + (H - 1) / 2, zB / 2)
+    // glass sits 1 cm above the sill and 2 cm under the top beam so no face is flush with a frame face
+    box(0.12, H - 1.03, -zB, 'glass', sx, 1.01 + (H - 1.03) / 2, zB / 2)
     for (let z = zB; z <= 0.01; z += 5.5) box(0.2, H, 0.2, 'glassFrame', sx - inward * 0.05, H / 2, z, { cast: true })
-    box(0.3, 0.3, -zB, 'glassFrame', sx, H - 0.15, zB / 2, { cast: true })
+    box(0.3, 0.3, -zB, 'glassFrame', sx, H - 0.14, zB / 2, { cast: true }) // top 1 cm above the wall tops
     box(0.2, 0.18, -zB, 'glassFrame', sx - inward * 0.05, UP + 0.9, zB / 2)
     colBox(sx - 0.3, 0, zB, sx + 0.3, H + 1, 0)
   }
@@ -72,14 +73,14 @@ export function buildTerminal(scene) {
   spans.push([cursor, x1])
   for (const [a, b] of spans) {
     box(b - a, 1.0, 0.4, 'wall', (a + b) / 2, 0.5, zF, { cast: true })
-    box(b - a, H - 1, 0.1, 'glass', (a + b) / 2, 1 + (H - 1) / 2, zF)
+    box(b - a, H - 1.03, 0.1, 'glass', (a + b) / 2, 1.01 + (H - 1.03) / 2, zF)
     colBox(a, 0, zF - 0.3, b, H + 1, zF + 0.3)
     for (let x = Math.ceil(a / 3) * 3; x <= b; x += 3) if (x > a + 0.3 && x < b - 0.3) box(0.14, H, 0.22, 'glassFrame', x, H / 2, zF, { cast: true })
   }
   // transoms + door headers
-  for (const y of [UP - 0.3, 4.2, H - 0.2]) box(W, 0.18, 0.24, 'glassFrame', 0, y, zF, { cast: true })
+  for (const y of [UP - 0.3, 4.2, H - 0.2]) box(W + 0.04, 0.18, 0.24, 'glassFrame', 0, y, zF, { cast: true }) // 2 cm past the glass ends
   for (const dx of DOORS) {
-    box(DOOR_W, H - 4.2, 0.1, 'glass', dx, 4.2 + (H - 4.2) / 2, zF)
+    box(DOOR_W, H - 4.23, 0.1, 'glass', dx, 4.21 + (H - 4.23) / 2, zF)
     box(0.2, 4.2, 0.28, 'glassFrame', dx - gap, 2.1, zF, { cast: true })
     box(0.2, 4.2, 0.28, 'glassFrame', dx + gap, 2.1, zF, { cast: true })
     // sliding door panels (animated)
@@ -89,8 +90,8 @@ export function buildTerminal(scene) {
       const pw = gap
       const glass = new Mesh(new BoxGeometry(pw - 0.05, 4.1, 0.08), mat('glassTint'))
       glass.position.set(side * (pw / 2), 2.05, 0)
-      const frame = new Mesh(new BoxGeometry(0.1, 4.1, 0.14), mat('steelLight'))
-      frame.position.set(side * pw - side * 0.05, 2.05, 0)
+      const frame = new Mesh(new BoxGeometry(0.08, 4.1, 0.14), mat('steelLight'))
+      frame.position.set(side * (pw - 0.08), 2.05, 0) // inset so its faces never meet the door frame's
       const top = new Mesh(new BoxGeometry(pw, 0.1, 0.14), mat('steelLight'))
       top.position.set(side * (pw / 2), 4.1, 0)
       const bottom = new Mesh(new BoxGeometry(pw, 0.1, 0.14), mat('steelLight'))
@@ -104,26 +105,27 @@ export function buildTerminal(scene) {
     // sensor housing over the opening
     box(DOOR_W + 0.4, 0.35, 0.4, 'charcoal', dx, 4.35, zF, { cast: true })
     box(0.5, 0.12, 0.08, 'green_led', dx, 4.32, zF + 0.22)
-    anim.doors.push({ x: dx, left, right, open: 0, was: false, panel: gap - 0.1 })
+    anim.doors.push({ x: dx, left, right, open: 0, was: false, panel: gap - 0.13 }) // stops 3 cm short of the frame, not flush
     addEmitter('doors', { x: dx, y: 2, z: zF })
   }
 
   // ---- Canopy over the forecourt, columns ---------------------------------------------------
-  slab('white', x0 - 2, 9.6, zF, x1 + 2, 10.4, 9.5, { cast: true })
+  slab('white', x0 - 2, 9.6, zF - 0.04, x1 + 2, 10.4, 9.5, { cast: true })
   ceiling(tiledMat('slats', W + 4, 9.5, 2.6), 0, 9.58, 4.75)
-  box(W + 4, 0.5, 0.3, 'offwhite', 0, 10.1, 9.55, { cast: true })
+  box(W + 4.1, 0.5, 0.3, 'offwhite', 0, 10.1, 9.55, { cast: true })
   for (let x = x0 + 4; x <= x1 - 3; x += 8) {
     cyl(0.28, 9.6, 'white', x, 4.8, 8.4, { seg: 14, cast: true, col: true })
     cyl(0.42, 0.25, 'steelLight', x, 0.12, 8.4, { seg: 14 })
+    cyl(0.36, 0.14, 'steelLight', x, 9.45, 8.4, { seg: 14 }) // collar under the canopy
   }
-  // recessed lights under the canopy
-  for (let x = x0 + 3; x < x1; x += 4) for (const z of [2.4, 6.4]) cyl(0.22, 0.06, 'light', x, 9.55, z, { seg: 10 })
+  // recessed lights under the canopy (flat discs: only the underside is ever seen)
+  for (let x = x0 + 3; x < x1; x += 4) for (const z of [2.4, 6.4]) disc(0.22, 10, 'light', x, 9.57, z)
 
   // ---- Roof + upper ceiling --------------------------------------------------------------------
   // hall skylight (glass) with steel beams + white louvres
   const skyD = -mezzZ
   box(W, 0.1, skyD, 'glass', 0, H, mezzZ / 2)
-  for (let x = x0 + 0.1; x <= x1 + 0.01; x += 6) box(0.35, 0.8, skyD, 'steel', x, H - 0.4, mezzZ / 2, { cast: true })
+  for (let x = x0 + 0.1; x <= x1 + 0.01; x += 6) box(0.35, 0.8, skyD, 'steel', x, H - 0.42, mezzZ / 2, { cast: true }) // top 2 cm under the frame beams
   for (let z = 0; z >= mezzZ - 0.01; z -= 4.5) box(W, 0.28, 0.24, 'steel', 0, H - 0.5, z, { cast: true })
   for (let z = -0.5; z > mezzZ; z -= 1.5) box(W, 0.04, 0.55, 'white', 0, H - 0.95, z)
   // front and rear edge beams, a timber soffit band at the front
@@ -140,10 +142,14 @@ export function buildTerminal(scene) {
 
   // ---- Ground floor ceiling under the upper floor + lights ---------------------------------
   ceiling(mat('white'), 0, UP - T.slab - 0.01, (zB + mezzZ) / 2, W, mezzZ - zB)
-  for (let z = zB + 3; z < mezzZ - 1; z += 4.5) for (let x = -44; x <= 44; x += 6) cyl(0.22, 0.05, 'light', x, UP - T.slab - 0.04, z, { seg: 10 })
-  // structural columns on the slab edge
+  for (let z = zB + 3; z < mezzZ - 1; z += 4.5) for (let x = -44; x <= 44; x += 6) disc(0.22, 10, 'light', x, UP - T.slab - 0.025, z)
+  // structural columns on the slab edge: bevelled shaft with a base plinth and a capital
   for (const x of [-42, -30, -18, -10, 16, 26, 36, 44]) {
-    box(0.7, UP, 0.7, 'white', x, UP / 2, mezzZ + 0.5, { cast: true, col: true })
+    const cz = mezzZ + 0.5
+    bevelBox(0.7, 6.4, 0.7, 'white', x, 3.4, cz, { cast: true, r: 0.06 }) // 0.2 .. 6.6, runs up into the slab
+    box(0.9, 0.25, 0.9, 'steelLight', x, 0.125, cz, { cast: true })
+    box(0.88, 0.25, 0.88, 'steelLight', x, 6.425, cz) // capital, top 6.55 (ceiling is at 6.59)
+    col(0.35, UP / 2, 0.35, x, UP / 2, cz)
   }
   // glass balustrade along the upper floor edge, with openings for the escalators and stairs
   const edge = [
@@ -152,18 +158,28 @@ export function buildTerminal(scene) {
     [STAIRS.x + STAIRS.w / 2, x1],
   ]
   for (const [a, b] of edge) {
-    box(b - a, 1.1, 0.06, 'glassTint', (a + b) / 2, UP + 0.55 + 0.0, mezzZ + 0.15)
+    box(b - a - 0.1, 0.97, 0.06, 'glassTint', (a + b) / 2, UP + 0.615, mezzZ + 0.15) // 1 cm into the base rail, 5 cm short each end
     box(b - a, 0.07, 0.18, 'steelLight', (a + b) / 2, UP + 1.12, mezzZ + 0.15)
     box(b - a, 0.14, 0.2, 'steelLight', (a + b) / 2, UP + 0.07, mezzZ + 0.15)
     colBox(a, UP, mezzZ + 0.05, b, UP + 3, mezzZ + 0.3)
   }
 
   // ---- Escalators ----------------------------------------------------------------------------
+  // Each step: dark tread + riser with a yellow edge strip (vertex colours, one shared material, so the
+  // three escalators still cost three draw calls). The strip is narrower than the tread so no side faces meet.
+  const tint = (g, hex) => {
+    const c = new Color(hex)
+    const a = new Float32Array(g.attributes.position.count * 3)
+    for (let i = 0; i < a.length; i += 3) { a[i] = c.r; a[i + 1] = c.g; a[i + 2] = c.b }
+    g.setAttribute('color', new Float32BufferAttribute(a, 3))
+    return g
+  }
   const stepGeo = mergeGeometries([
-    new BoxGeometry(ESC.tread - 0.04, 0.05, RUN).translate(0, -0.025, RUN / 2),
-    new BoxGeometry(ESC.tread - 0.04, RISE, 0.03).translate(0, -RISE / 2 - 0.0, RUN - 0.015),
+    tint(new BoxGeometry(ESC.tread - 0.04, 0.05, RUN).translate(0, -0.025, RUN / 2), '#2a2c31'),
+    tint(new BoxGeometry(ESC.tread - 0.04, RISE, 0.03).translate(0, -RISE / 2 - 0.0, RUN - 0.015), '#2a2c31'),
+    tint(new BoxGeometry(ESC.tread - 0.08, 0.012, 0.05).translate(0, 0.006, RUN - 0.04), '#f7b500'),
   ])
-  const stepMat = mat('steel')
+  const stepMat = new MeshStandardMaterial({ vertexColors: true, roughness: 0.4, metalness: 0.7 })
   const pos = new Vector3()
   const identityQ = new Quaternion()
   const one = new Vector3(1, 1, 1)
@@ -186,18 +202,13 @@ export function buildTerminal(scene) {
     // side balustrades: skirt, glass, handrail
     for (const sd of [-1, 1]) {
       const sx = ex + sd * (half + ESC.wall / 2)
-      const g = new Group()
-      g.position.set(sx, UP / 2, (ESC.zBottom + ESC.zTop) / 2)
-      g.rotation.x = THETA
-      const body = new Mesh(new BoxGeometry(ESC.wall, 0.5, SLOPE_LEN + 0.6), mat('steelLight'))
-      body.position.y = -0.0
-      const glass = new Mesh(new BoxGeometry(0.06, 0.85, SLOPE_LEN + 0.2), mat('glassTint'))
-      glass.position.y = 0.6
-      const rail = new Mesh(new BoxGeometry(0.2, 0.1, SLOPE_LEN + 0.6), mat('rubber'))
-      rail.position.y = 1.08
-      g.add(body, glass, rail)
-      g.traverse((o) => (o.receiveShadow = true))
-      scene.add(g)
+      // skirt, glass and handrail sit in the slope's tilted frame; world positions via `up`, merged into the
+      // bins (they were 3 loose meshes per side). Body is bevelled; the rail is a rubber strip proud of it.
+      const mz = (ESC.zBottom + ESC.zTop) / 2
+      const up = (ly) => [sx, UP / 2 + ly * Math.cos(THETA), mz + ly * Math.sin(THETA)]
+      bevelBox(ESC.wall, 0.5, SLOPE_LEN + 0.6, 'steelLight', ...up(0), { rx: THETA, r: 0.04 })
+      box(0.06, 0.85, SLOPE_LEN + 0.2, 'glassTint', ...up(0.6), { rx: THETA })
+      box(0.2, 0.1, SLOPE_LEN + 0.6, 'rubber', ...up(1.08), { rx: THETA })
       // wall collider (tall so nobody jumps out)
       const q = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), THETA)
       addFixed(RAPIER.ColliderDesc.cuboid(ESC.wall / 2, 1.2, SLOPE_LEN / 2 + 0.2), { x: sx, y: UP / 2 + 0.8, z: (ESC.zBottom + ESC.zTop) / 2 }, { x: q.x, y: q.y, z: q.z, w: q.w })
@@ -214,7 +225,7 @@ export function buildTerminal(scene) {
   // newel walls between/around the bank at the top and bottom
   for (const ez of [ESC.zBottom + 0.3, mezzZ - 0.2]) {
     const yBase = ez > -30 ? 0 : UP
-    for (const x of [ESC.xs[0] - 1.5, ESC.xs[2] + 1.5]) box(0.4, 1.3, 0.8, 'steelLight', x, yBase + 0.65, ez)
+    for (const x of [ESC.xs[0] - 1.5, ESC.xs[2] + 1.5]) bevelBox(0.4, 1.3, 0.8, 'steelLight', x, yBase + 0.65, ez, { r: 0.04 })
   }
 
   // ---- Stairs --------------------------------------------------------------------------------
@@ -224,7 +235,7 @@ export function buildTerminal(scene) {
   for (let i = 0; i < stairSteps; i++) {
     const topY = (i + 1) * 0.2
     box(STAIRS.w, 0.2, sRun, 'offwhite', stairX, topY - 0.1, STAIRS.zBottom - sRun * (i + 0.5), { cast: i % 2 === 0 })
-    if (i % 2 === 0) box(STAIRS.w, 0.03, 0.06, 'yellow', stairX, topY + 0.005, STAIRS.zBottom - sRun * i - 0.04)
+    if (i % 2 === 0) box(STAIRS.w - 0.06, 0.03, 0.06, 'yellow', stairX, topY + 0.005, STAIRS.zBottom - sRun * i - 0.04)
   }
   const sTheta = Math.atan2(UP, STAIRS.zBottom - STAIRS.zTop)
   const sLen = Math.hypot(STAIRS.zBottom - STAIRS.zTop, UP)
@@ -236,15 +247,10 @@ export function buildTerminal(scene) {
   }
   for (const sd of [-1, 1]) {
     const sx = stairX + sd * (STAIRS.w / 2 + 0.1)
-    const g = new Group()
-    g.position.set(sx, UP / 2, (STAIRS.zBottom + STAIRS.zTop) / 2)
-    g.rotation.x = sTheta
-    const glass = new Mesh(new BoxGeometry(0.06, 1.0, sLen), mat('glassTint'))
-    glass.position.y = 0.6
-    const rail = new Mesh(new BoxGeometry(0.08, 0.08, sLen), mat('steelLight'))
-    rail.position.y = 1.12
-    g.add(glass, rail)
-    scene.add(g)
+    const smz = (STAIRS.zBottom + STAIRS.zTop) / 2
+    const sUp = (ly) => [sx, UP / 2 + ly * Math.cos(sTheta), smz + ly * Math.sin(sTheta)]
+    box(0.06, 1.0, sLen, 'glassTint', ...sUp(0.6), { rx: sTheta })
+    box(0.08, 0.08, sLen, 'steelLight', ...sUp(1.12), { rx: sTheta })
     const q = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), sTheta)
     addFixed(RAPIER.ColliderDesc.cuboid(0.12, 1.2, sLen / 2), { x: sx, y: UP / 2 + 0.9, z: (STAIRS.zBottom + STAIRS.zTop) / 2 }, { x: q.x, y: q.y, z: q.z, w: q.w })
   }

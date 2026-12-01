@@ -1,9 +1,10 @@
 import {
-  BoxGeometry,
+  BufferGeometry,
   CanvasTexture,
   Color,
   CatmullRomCurve3,
-  Group,
+  Float32BufferAttribute,
+  IcosahedronGeometry,
   MeshBasicMaterial,
   MeshStandardMaterial,
   Mesh,
@@ -16,7 +17,7 @@ import {
 } from 'three'
 import { mulberry32 } from '../textures.js'
 import { DESK_SIDES, DESK_ZS, FLIGHTS, INFO_DESK, KIOSK_XS, KIOSK_Z, T } from './layout.js'
-import { bins, box, canvasSign, col, cyl, mat, placeSign, roundRect, textSign, SIGN_FONT } from './kit.js'
+import { bevelBox, bins, box, canvasSign, col, cyl, mat, placeSign, roundRect, textSign, SIGN_FONT } from './kit.js'
 
 // The check-in hall: self check-in kiosks, airline desks with bag-drop belts, the information desk,
 // departure boards, trolleys, airline posters and the Christmas decoration.
@@ -172,8 +173,8 @@ function paintPoster(g, w, h, a, kind) {
 }
 function totem(scene, x, z, yaw, idx) {
   const a = AIRLINES[idx % AIRLINES.length]
-  const frame = box(1.9, 3.3, 0.18, 'black', x, 1.75, z, { parent: scene, cast: true })
-  frame.rotation.y = yaw
+  bevelBox(1.9, 3.3, 0.18, 'black', x, 1.75, z, { cast: true, yaw, r: 0.04 })
+  box(1.5, 0.1, 0.5, 'charcoal', x, 0.05, z, { yaw })
   const sign = canvasSign(1.7, 3.1, (g, w, h) => paintPoster(g, w, h, a, idx % 5), { pxPerM: 160 })
   sign.position.set(x + Math.sin(yaw) * 0.1, 1.75, z + Math.cos(yaw) * 0.1)
   sign.rotation.y = yaw
@@ -189,18 +190,22 @@ function wallPoster(scene, x, y, z, yaw, idx, w = 2.6, h = 3.6) {
 }
 
 // ---- Kiosks ------------------------------------------------------------------------------------------
+const KT = -0.28 // screen tilt about x
+const KC = Math.cos(KT)
+const KS = Math.sin(KT)
 function kiosk(scene, x, z, interactables, index) {
-  box(0.7, 0.06, 0.6, 'steelLight', x, 0.03, z, { cast: true })
-  box(0.2, 0.95, 0.18, 'white', x, 0.52, z - 0.05, { cast: true })
-  // tilted screen with cyan rim
-  const screen = new Group()
-  screen.position.set(x, 1.28, z + 0.02)
-  screen.rotation.x = -0.28
-  const frame = new Mesh(new BoxGeometry(0.7, 0.52, 0.1), mat('white'))
-  const face = new Mesh(new BoxGeometry(0.6, 0.42, 0.02), mat('screen'))
-  face.position.z = 0.055
-  const rim = new Mesh(new BoxGeometry(0.74, 0.56, 0.06), mat('cyan'))
-  rim.position.z = -0.01
+  // foot, plinth and a slim bevelled column (hidden faces are never coplanar: parts overlap, not touch)
+  box(0.76, 0.05, 0.66, 'steelLight', x, 0.025, z, { cast: true })
+  box(0.5, 0.1, 0.4, 'charcoal', x, 0.1, z - 0.05, { cast: true })
+  bevelBox(0.22, 0.82, 0.2, 'white', x, 0.56, z - 0.05, { cast: true, r: 0.05 })
+  box(0.3, 0.1, 0.16, 'charcoal', x, 1.0, z - 0.02)
+  // tilted screen: every part sits in the screen's frame (tilt KT about x), world position via `at`,
+  // so it all lands in the merged bins instead of ~4 loose meshes per kiosk
+  const at = (ly, lz) => [x, 1.28 + ly * KC - lz * KS, z + 0.02 + ly * KS + lz * KC]
+  box(0.78, 0.6, 0.05, 'cyan', ...at(0, -0.035), { rx: KT })
+  bevelBox(0.72, 0.54, 0.1, 'white', ...at(0, 0), { rx: KT, r: 0.035, cast: true })
+  box(0.66, 0.48, 0.008, 'charcoal', ...at(0, 0.054), { rx: KT })
+  box(0.6, 0.42, 0.012, 'screen', ...at(0, 0.0595), { rx: KT })
   const glowTex = canvasSign(0.58, 0.4, (g, w, h) => {
     g.fillStyle = '#0f2a52'
     g.fillRect(0, 0, w, h)
@@ -213,12 +218,13 @@ function kiosk(scene, x, z, interactables, index) {
     g.font = `500 ${h * 0.11}px ${SIGN_FONT}`
     g.fillText('Touch to begin', w / 2, h * 0.62)
   }, { pxPerM: 140 })
-  glowTex.position.z = 0.068
-  screen.add(rim, frame, face, glowTex)
-  scene.add(screen)
-  // printer slot + card reader
-  box(0.34, 0.1, 0.16, 'charcoal', x, 0.88, z + 0.12, { cast: true })
-  box(0.14, 0.02, 0.1, 'cyan', x + 0.24, 0.93, z + 0.14)
+  glowTex.position.set(...at(0, 0.0685))
+  glowTex.rotation.x = KT
+  scene.add(glowTex)
+  // printer with a boarding-pass slot and a card reader on top
+  bevelBox(0.34, 0.1, 0.16, 'charcoal', x, 0.88, z + 0.125, { cast: true, r: 0.02 })
+  box(0.2, 0.02, 0.01, 'black', x, 0.88, z + 0.207)
+  box(0.12, 0.012, 0.08, 'cyan', x + 0.06, 0.936, z + 0.13)
   col(0.4, 0.85, 0.32, x, 0.85, z)
   interactables.push({ id: `kiosk-${index}`, kind: 'kiosk', x, y: 1.2, z: z + 0.9, radius: 2.0, facing: -Math.PI / 2 })
 }
@@ -230,19 +236,30 @@ function checkInDesk(scene, side, z, idx, ctx) {
   const X = (o) => side.x + dir * o
   const yaw = dir > 0 ? Math.PI / 2 : -Math.PI / 2 // facing for signs
   // counter body: 0.9 deep (along x), 2.4 long (along z)
-  box(0.9, 1.05, 2.6, 'offwhite', X(0), 0.525, z, { cast: true, col: true })
-  box(0.92, 0.5, 2.62, 'darkRed', X(0.0), 0.5, z)
-  box(0.98, 0.06, 2.7, 'black', X(0), 1.08, z)
-  box(0.04, 0.55, 2.2, new MeshBasicMaterial({ color: new Color(a.c1) }), X(0.47), 0.78, z)
-  // monitor + keyboard
-  box(0.08, 0.38, 0.55, 'black', X(-0.2), 1.38, z - 0.5, { yaw: 0, rz: 0, cast: true })
-  box(0.3, 0.02, 0.18, 'charcoal', X(-0.05), 1.12, z - 0.5)
-  box(0.18, 0.22, 0.3, 'white', X(0), 1.22, z + 0.6)
+  // Parts overlap instead of touching face-to-face, so no two visible faces share a plane.
+  box(0.86, 0.1, 2.56, 'charcoal', X(0), 0.05, z) // plinth
+  bevelBox(0.9, 0.9, 2.6, 'offwhite', X(0), 0.55, z, { cast: true, r: 0.05 }) // body, 0.1..1.0
+  col(0.45, 0.535, 1.3, X(0), 0.535, z)
+  box(0.92, 0.32, 2.62, 'darkRed', X(0), 0.28, z) // lower skirt band, 0.12..0.44
+  bevelBox(1.0, 0.07, 2.72, 'black', X(0), 1.035, z, { r: 0.03 }) // counter top, 1.0..1.07
+  box(0.04, 0.5, 2.2, new MeshBasicMaterial({ color: new Color(a.c1) }), X(0.47), 0.72, z) // airline colour panel
+  // monitor on a stand (screen faces the agent), keyboard, printer
+  box(0.2, 0.015, 0.26, 'charcoal', X(-0.2), 1.0775, z - 0.5)
+  box(0.03, 0.2, 0.06, 'charcoal', X(-0.2), 1.185, z - 0.5) // thinner than the monitor so its faces never meet the monitor's
+  box(0.05, 0.34, 0.56, 'black', X(-0.2), 1.4, z - 0.5, { cast: true })
+  box(0.01, 0.3, 0.5, 'screen', X(-0.2 - 0.03), 1.4, z - 0.5)
+  box(0.3, 0.02, 0.18, 'charcoal', X(-0.05), 1.08, z - 0.5)
+  box(0.18, 0.22, 0.3, 'white', X(0), 1.18, z + 0.6)
   // bag scale belt in front-right of the desk
-  box(2.6, 0.32, 1.0, 'steelLight', X(2.0), 0.3, z + 2.0, { cast: true, col: true })
-  box(2.5, 0.06, 0.86, 'rubber', X(2.0), 0.49, z + 2.0)
+  bevelBox(2.6, 0.34, 1.0, 'steelLight', X(2.0), 0.27, z + 2.0, { cast: true, r: 0.03 })
+  col(1.3, 0.16, 0.5, X(2.0), 0.3, z + 2.0)
+  box(2.5, 0.1, 0.9, 'charcoal', X(2.0), 0.05, z + 2.0)
+  box(2.5, 0.06, 0.84, 'rubber', X(2.0), 0.47, z + 2.0)
+  for (const dz of [-0.475, 0.475]) box(2.6, 0.1, 0.05, 'steelLight', X(2.0), 0.52, z + 2.0 + dz)
+  // weigh display on a leg beside the belt, its green readout facing the belt
+  box(0.12, 0.375, 0.12, 'steelLight', X(1.0), 0.19, z + 2.7)
   box(0.3, 0.45, 0.35, 'charcoal', X(1.0), 0.6, z + 2.7, { cast: true })
-  box(0.22, 0.12, 0.02, 'green_led', X(1.0), 0.75, z + 2.7 - dir * 0.0)
+  box(0.22, 0.12, 0.012, 'green_led', X(1.0), 0.65, z + 2.7 - 0.175 - 0.004)
   // back screen + banner behind
   const banner = canvasSign(2.4, 2.9, (g, w, h) => {
     g.fillStyle = a.c1
@@ -280,15 +297,21 @@ function checkInDesk(scene, side, z, idx, ctx) {
 
 function infoDesk(scene, ctx) {
   const { x, z } = INFO_DESK
-  box(6.4, 1.1, 1.2, 'oak', x, 0.55, z, { cast: true, col: true })
-  box(6.5, 0.06, 1.3, 'black', x, 1.13, z)
+  box(6.3, 0.1, 1.1, 'charcoal', x, 0.05, z) // plinth
+  bevelBox(6.4, 1.0, 1.2, 'oak', x, 0.6, z, { cast: true, r: 0.05 }) // body, 0.1..1.1
+  col(3.2, 0.55, 0.6, x, 0.55, z)
+  bevelBox(6.5, 0.06, 1.3, 'black', x, 1.13, z, { r: 0.02 }) // counter top, 1.1..1.16
   box(6.2, 0.9, 0.04, 'slats', x, 0.55, z + 0.62)
-  box(6.5, 0.9, 0.22, 'black', x, 2.5, z - 0.4, { cast: true })
+  bevelBox(6.5, 0.9, 0.22, 'black', x, 2.5, z - 0.4, { cast: true, r: 0.03 }) // sign board, 2.05..2.95
+  for (const px of [-3, 3]) box(0.12, 0.9, 0.12, 'charcoal', x + px, 1.61, z - 0.4) // posts up to the board
   const s = textSign('Information', 3.6, 0.7, { size: 0.55, bg: '#222429', fg: '#f3d59a' })
   placeSign(s, x, 2.5, z - 0.27, 0, scene)
-  const sign2 = textSign('Information', 3.6, 0.7, { size: 0.55, bg: '#222429', fg: '#f3d59a' })
-  box(0.5, 0.3, 0.08, 'black', x - 1.6, 1.45, z - 0.2)
-  box(0.5, 0.3, 0.08, 'black', x + 1.6, 1.45, z - 0.2)
+  // two staff monitors on stands, screens facing the staff (-z)
+  for (const mx of [-1.6, 1.6]) {
+    box(0.06, 0.16, 0.06, 'charcoal', x + mx, 1.24, z - 0.2)
+    box(0.5, 0.3, 0.08, 'black', x + mx, 1.47, z - 0.2)
+    box(0.44, 0.24, 0.01, 'screen', x + mx, 1.47, z - 0.2 - 0.045)
+  }
   ctx.npcs.push({ type: 'staff', x: x - 1.6, z: z - 1.1, yaw: 0, uniform: 'navy', hat: true, line: 'Hello! Check in at a kiosk, then take the escalator up to security.', role: 'info' })
   ctx.npcs.push({ type: 'staff', x: x + 1.6, z: z - 1.1, yaw: 0, uniform: 'blue', hat: true, line: 'Happy holidays! Need directions? Press the Show directions button.', role: 'info' })
   ctx.interactables.push({ id: 'info', kind: 'info', x, y: 1.3, z: z + 1.3, radius: 3.4 })
@@ -297,11 +320,21 @@ function infoDesk(scene, ctx) {
 function trolleys(x, z) {
   for (let i = 0; i < 8; i++) {
     const tz = z - i * 0.7
-    box(0.55, 0.04, 0.85, 'steelLight', x, 0.25 - i * 0.0, tz)
-    box(0.55, 0.03, 0.03, 'steelLight', x, 0.9, tz - 0.4 - i * 0.0)
+    box(0.55, 0.04, 0.85, 'steelLight', x, 0.25, tz)
+    box(0.55, 0.03, 0.03, 'steelLight', x, 0.9, tz - 0.4)
     box(0.03, 0.65, 0.85, 'steelLight', x - 0.27, 0.58, tz)
     box(0.03, 0.65, 0.85, 'steelLight', x + 0.27, 0.58, tz)
-    box(0.6, 0.04, 0.04, 'black', x, 1.0, tz + 0.43)
+    // handle: two uprights and a blue grip bar
+    box(0.04, 0.75, 0.04, 'steelLight', x - 0.22, 0.65, tz + 0.4)
+    box(0.04, 0.75, 0.04, 'steelLight', x + 0.22, 0.65, tz + 0.4)
+    box(0.6, 0.045, 0.045, 'blue', x, 1.02, tz + 0.4)
+  }
+  // castors under the front trolley of the nested stack
+  for (const sx of [-0.22, 0.22]) {
+    for (const sz of [-0.35, 0.35]) {
+      box(0.03, 0.13, 0.03, 'steelLight', x + sx, 0.165, z + sz)
+      cyl(0.045, 0.04, 'rubber', x + sx, 0.055, z + sz, { seg: 6, rz: Math.PI / 2 })
+    }
   }
   col(0.4, 0.5, 2.9, x, 0.5, z - 2.4)
   const s = textSign('Trolleys', 1.8, 0.5, { size: 0.58 })
@@ -309,41 +342,110 @@ function trolleys(x, z) {
 }
 
 // ---- Christmas -----------------------------------------------------------------------------------------
+// One shared tier (48 triangles): apex, a mid ring, and a skirt whose tips alternate long/short so the
+// silhouette reads as branches. Scaled per tier; flat normals like the rest of the game.
+let tierGeo = null
+function getTierGeo() {
+  if (tierGeo) return tierGeo
+  const n = 12
+  const pos = []
+  const A = [0, 0.5, 0]
+  const C = [0, -0.46, 0]
+  const ring = (rad, y, i) => [Math.cos((i / n) * Math.PI * 2) * rad, y, Math.sin((i / n) * Math.PI * 2) * rad]
+  const M = (i) => ring(0.6, -0.05, i % n)
+  const B = (i) => (i % 2 ? ring(0.8, -0.42, i % n) : ring(1, -0.5, i % n))
+  const tri = (a, b, c) => {
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2]
+    const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2]
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx
+    const outward = nx * (a[0] + b[0] + c[0]) + ny * (a[1] + b[1] + c[1]) + nz * (a[2] + b[2] + c[2])
+    for (const p of outward < 0 ? [a, c, b] : [a, b, c]) pos.push(...p)
+  }
+  for (let i = 0; i < n; i++) {
+    tri(A, M(i), M(i + 1))
+    tri(M(i), M(i + 1), B(i + 1))
+    tri(M(i), B(i + 1), B(i))
+    tri(C, B(i + 1), B(i))
+  }
+  const g = new BufferGeometry()
+  g.setAttribute('position', new Float32BufferAttribute(pos, 3))
+  const uv = []
+  for (let i = 0; i < pos.length; i += 3) uv.push(pos[i] * 0.5 + 0.5, pos[i + 2] * 0.5 + 0.5)
+  g.setAttribute('uv', new Float32BufferAttribute(uv, 2))
+  g.computeVertexNormals() // non-indexed: flat shading
+  tierGeo = g
+  return g
+}
+let baubleGeo = null
+
 function xmasTree(x, z, h = 6.2, ctxTrees) {
-  const green = mat('xmasGreen')
-  cyl(0.35, 0.8, 'woodDark', x, 0.4, z, { seg: 8 })
-  const layers = 5
   const rand = mulberry32((x * 13 + z * 7) | 0)
+  baubleGeo ||= new IcosahedronGeometry(1, 0)
+  // tub + trunk
+  cyl(0.55, 0.35, 'xmasRed', x, 0.175, z, { seg: 12 })
+  cyl(0.3, 0.9, 'woodDark', x, 0.6, z, { seg: 8 })
+  const layers = 5
+  const mats = [mat('xmasGreen'), mat('leaf')]
+  const baubles = [mat('xmasRed'), mat('xmasGold'), mat('starWhite'), mat('blue')]
   for (let i = 0; i < layers; i++) {
-    const r = (h * 0.24) * (1 - i / (layers + 0.5))
+    const r = h * 0.24 * (1 - i / (layers + 0.5))
+    const hgt = r * 1.5
     const y = 0.8 + (i * (h - 1.2)) / layers + r * 0.55
-    cyl(r, r * 1.5, green, x, y, z, { seg: 14, rTop: 0.02 })
-    // ornaments + light balls
-    const nb = 7 + i
+    const tier = new Mesh(getTierGeo(), mats[i % 2])
+    tier.scale.set(r, hgt, r)
+    tier.position.set(x, y, z)
+    tier.rotation.y = rand() * 0.5
+    bins.flat.add(tier)
+    // baubles hang from the skirt tips
+    const nb = 3 + i
     for (let k = 0; k < nb; k++) {
       const ang = (k / nb) * Math.PI * 2 + rand()
-      const rr = r * (0.55 + rand() * 0.3)
-      const bm = [mat('xmasRed'), mat('xmasGold'), mat('starWhite'), mat('blue')][(k + i) % 4]
-      const b = new Mesh(new OctahedronGeometry(0.08 + rand() * 0.05, 1), bm)
-      b.position.set(x + Math.cos(ang) * rr, y - r * 0.55 + rand() * r * 0.5, z + Math.sin(ang) * rr)
+      const b = new Mesh(baubleGeo, baubles[(k + i) % 4])
+      b.scale.setScalar(0.07 + rand() * 0.05)
+      b.position.set(x + Math.cos(ang) * r * 0.9, y - hgt * 0.5 - 0.04, z + Math.sin(ang) * r * 0.9)
       bins.flat.add(b)
     }
   }
-  // star on top
-  const star = new Mesh(new OctahedronGeometry(0.35, 0), mat('xmasGold'))
-  star.scale.set(1, 1, 0.4)
-  star.position.set(x, h + 0.25, z)
-  bins.flat.add(star)
+  // gold garland spiralling down the tree, draped just outside the skirts
+  // envelope = straight line from the top tier's apex to the bottom tier's skirt tips
+  const rTop = h * 0.24 * (1 - (layers - 1) / (layers + 0.5))
+  const apex = 0.8 + ((layers - 1) * (h - 1.2)) / layers + rTop * 0.55 + rTop * 0.75
+  const rBottom = h * 0.24
+  const yLow = 0.55
+  const pts = []
+  for (let j = 0; j <= 28; j++) {
+    const t = j / 28
+    const y = apex - 0.35 - t * (apex - 0.35 - 0.95)
+    const rad = rBottom * ((apex - y) / (apex - yLow)) + 0.05
+    const ang = t * Math.PI * 2 * 3.2
+    pts.push(new Vector3(x + Math.cos(ang) * rad, y, z + Math.sin(ang) * rad))
+  }
+  bins.flat.add(new Mesh(new TubeGeometry(new CatmullRomCurve3(pts), 44, 0.035, 3, false), mat('xmasGold')))
+  // star on top: two crossed points
+  for (const rz of [0, Math.PI / 4]) {
+    const star = new Mesh(new OctahedronGeometry(0.35, 0), mat('xmasGold'))
+    star.scale.set(1, 1, 0.4)
+    star.rotation.z = rz
+    star.position.set(x, h + 0.25, z)
+    bins.flat.add(star)
+  }
   col(0.8, 1.2, 0.8, x, 1.2, z)
-  // presents
+  // presents with a crossed ribbon and a bow; ribbons stand 6 mm proud so nothing is coplanar
   const pm = ['xmasRed', 'blue', 'green', 'gold', 'purple']
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2
     const w = 0.5 + rand() * 0.5
+    const ph = w * 0.8
     const px = x + Math.cos(a) * 2.0
     const pz = z + Math.sin(a) * 2.0
-    box(w, w * 0.8, w, pm[i % pm.length], px, (w * 0.8) / 2, pz, { yaw: rand() * 3 })
-    box(w + 0.02, w * 0.8 + 0.01, 0.07, 'xmasGold', px, (w * 0.8) / 2, pz, { yaw: 0 })
+    const yaw = rand() * 3
+    box(w, ph, w, pm[i % pm.length], px, ph / 2, pz, { yaw })
+    box(w + 0.03, ph + 0.016, 0.07, 'xmasGold', px, ph / 2 + 0.008, pz, { yaw })
+    box(0.07, ph + 0.016, w + 0.03, 'xmasGold', px, ph / 2 + 0.008, pz, { yaw })
+    const bow = new Mesh(baubleGeo, mat('xmasGold'))
+    bow.scale.set(0.1, 0.06, 0.1)
+    bow.position.set(px, ph + 0.05, pz)
+    bins.flat.add(bow)
   }
 }
 
@@ -447,8 +549,10 @@ export function buildCheckIn(scene, ctx) {
     // queue stanchions in front of each bank (visual only; leaves wide gaps)
     for (let i = 0; i < 6; i++) {
       const pz = DESK_ZS[0] + 2.6 - i * 5.6
-      cyl(0.05, 1.0, 'steelLight', side.x + side.facing * 5.0, 0.5, pz, { seg: 8, col: false })
-      cyl(0.18, 0.04, 'black', side.x + side.facing * 5.0, 0.02, pz, { seg: 12 })
+      const sx = side.x + side.facing * 5.0
+      cyl(0.05, 0.96, 'steelLight', sx, 0.5, pz, { seg: 8, col: false })
+      cyl(0.18, 0.07, 'charcoal', sx, 0.035, pz, { seg: 12 }) // weighted base, stands 4 cm proud of the floor
+      cyl(0.065, 0.05, 'steelLight', sx, 1.005, pz, { seg: 8 }) // cap
     }
   }
   infoDesk(scene, ctx)
@@ -468,8 +572,8 @@ export function buildCheckIn(scene, ctx) {
   // ---- signs for navigation -------------------------------------------------------------------------------
   const dep = textSign('Departures and Security', 7.4, 1.0, { size: 0.52, arrow: '^' })
   placeSign(dep, 0, 8.6, -30.2, 0, scene)
-  box(0.05, 4.7, 0.05, 'steel', -3.5, 11.6, -30.2)
-  box(0.05, 4.7, 0.05, 'steel', 3.5, 11.6, -30.2)
+  box(0.05, 4.75, 0.05, 'steel', -3.5, 11.625, -30.2) // runs up into the roof glass (13.95..14.05), not flush with it
+  box(0.05, 4.75, 0.05, 'steel', 3.5, 11.625, -30.2)
   const dep2 = textSign('Departures and Security', 7.4, 1.0, { size: 0.52, arrow: '^' })
   placeSign(dep2, 0, 8.6, -30.3, Math.PI, scene)
   const wc = textSign('Toilets', 2.4, 0.6, { size: 0.6, arrow: '>' })

@@ -174,6 +174,8 @@ export const SETTINGS = {
   graphics_quality: { def: DEFAULT_GRAPHICS, type: 'enum', values: ['Low', 'Medium', 'High', 'Ultra'] },
   camera_sensitivity: { def: '1', type: 'number', min: 0.1, max: 5 },
   show_fps: { def: 'false', type: 'bool' },
+  master_volume: { def: '80', type: 'number', min: 0, max: 100 },
+  music_volume: { def: '80', type: 'number', min: 0, max: 100 },
   fullscreen: { def: 'false', type: 'bool' },
 }
 
@@ -270,4 +272,49 @@ export function coerceSetting(key, raw) {
   if (spec.type === 'enum') return spec.values.includes(value) ? value : spec.def
   const n = Number(value)
   return clamp(Number.isFinite(n) ? n : Number(spec.def), spec.min, spec.max)
+}
+
+// --- Destination streets (airport/city.js, ported from Dont-miss-your-flight): the arrival street + landmark per city ---
+// The street is built in its own pocket far from the airport and cabin. Flags are documented at the top of city.js.
+export const CITY_SITE = { x: 2000, y: 0, z: 0 }
+export const CITIES = {
+  CDG: { name: 'Paris', walls: ['#eadcc0', '#e4d3b1', '#efe4cc', '#ddc9a5', '#e8dbc0'], trim: '#f7f1e3', roof: 'mansard', fireEscapes: false, balconies: true, shops: ['café', 'boulangerie', 'fleurs', 'fromagerie', 'crêpes', 'librairie', 'pâtisserie', 'bistro'], awnings: ['#b3202a', '#1f3f7a', '#2a6a3a', '#7a1f4a'], taxi: '#f5f5f5', bus: null, landmark: 'eiffel', sidewalk: '#d8d0c0', tree: '#4c9640' },
+  FCO: { name: 'Rome', walls: ['#d9a066', '#c9824e', '#e3b779', '#b8653a', '#e8c690', '#cf8f5a'], trim: '#f1e4c8', roof: 'tiles', roofCol: '#b5562e', balconies: true, classicLamps: true, shops: ['gelato', 'trattoria', 'espresso', 'pizzeria', 'pasta', 'leather', 'farmacia', 'vino'], awnings: ['#2a5c3a', '#7a1f2a', '#c8782a', '#1b3d6b'], taxi: '#f4f4f0', bus: null, landmark: 'colosseum', sidewalk: '#d6c8ae', tree: '#4a7a34' },
+  KEF: { name: 'Reykjavik', walls: ['#d6232e', '#f2c230', '#2a8ad6', '#f4f4f0', '#3aaa6a', '#2a3a4a'], trim: '#ffffff', roof: 'tiles', roofCol: '#2a3a4a', corrugated: true, snow: true, pines: true, shops: ['hot dogs', 'wool sweaters', 'fish soup', 'bakery', 'puffins', 'skyr', 'records', 'hot springs'], awnings: ['#1b3d6b', '#d6232e', '#2a6a3a', '#1b1d22'], taxi: '#f2f2f2', bus: null, landmark: 'hallgrim', sidewalk: '#e6eaee', tree: '#2f5a3a' },
+  NPL: { name: 'North Pole', walls: ['#c8202b', '#f4f4f0', '#2f7a4a', '#d9a63a', '#a8283a', '#e6dcc8'], trim: '#ffffff', roof: 'gable', roofCol: '#f2f5f9', snow: true, pines: true, lanterns: true, lanternCol: '#ffd23b', classicLamps: true, shutters: '#2f7a4a', shops: ['toy workshop', 'candy canes', 'hot cocoa', 'gingerbread', 'elf tailor', 'snow globes', 'cookies', 'mittens'], awnings: ['#c8202b', '#1f6a3a', '#f4f4f0', '#1b1d22'], taxi: '#d6232e', bus: null, landmark: 'workshop', sidewalk: '#eef2f6', tree: '#2f5a3a' },
+  EDI: { name: 'Edinburgh', walls: ['#a89a86', '#8f8678', '#b9ad98', '#7d7468', '#c4b8a2'], trim: '#e8e2d4', roof: 'chimneys', classicLamps: true, railings: true, shops: ['whisky', 'tartan', 'shortbread', 'pipes & drums', 'books', 'haggis', 'tea room', 'woollens'], awnings: ['#1b3d6b', '#2a5c3a', '#7a1f2a', '#1b1d22'], taxi: '#15171c', bus: '#7a1f2a', landmark: 'castle', sidewalk: '#bdb9b0', tree: '#3d7a3e' },
+  LAP: { name: 'Lapland', walls: ['#8a5a3a', '#a8683c', '#c98a52', '#6a4228', '#b87a48'], trim: '#f4efe5', roof: 'gable', roofCol: '#f2f5f9', snow: true, pines: true, lanterns: true, lanternCol: '#ffcf6a', shutters: '#2f5a3a', shops: ['reindeer stew', 'husky rides', 'wool socks', 'aurora tours', 'sauna', 'cloudberry jam', 'crafts', 'hot berry juice'], awnings: ['#2f5a3a', '#7a1f2a', '#1b3d6b', '#1b1d22'], taxi: '#f2f2f2', bus: null, landmark: 'lodge', sidewalk: '#e6eaee', tree: '#2f5a3a' },
+}
+
+// --- In-flight life (src/inflight.js, ported from Dont-miss-your-flight): seat belt, turbulence, meals, seat screen, photo mode ---
+export const INFLIGHT = {
+  belt: { graceS: 6, goodCoins: 5, stumble: 6.5, bonk: 0.6 }, // s to buckle for the bonus, coins, knock-back speed, jolt
+  turbulence: { first: [14, 22], every: [28, 48], duration: 9, shake: 0.95 }, // s after the cruise starts / between bumps / long
+  menu: {
+    maxTray: 3, // dishes on your tray at once
+    scale: 1.5, // food + trays drawn bigger than life (the avatars are chunky)
+    deliverIn: [2.5, 5], // s before the attendant sets down your order
+    // tier 3 = Economy, 2 = Premium, 1 = Business (the First cabin dishes are left out: this plane has no First)
+    items: [
+      { id: 'chicken', tier: 3, cat: 'meal', name: 'Chicken & Rice', icon: '🍗', price: 35, bites: 5, sound: 'chew', crumbs: ['#c9773a', '#f4ecd8'], effect: 'full', desc: 'Roast chicken, buttery rice and peas.' },
+      { id: 'pasta', tier: 3, cat: 'meal', name: 'Tomato Pasta', icon: '🍝', price: 35, bites: 5, sound: 'slurp', crumbs: ['#f1c75a', '#d2412a'], effect: 'full', desc: 'Penne in a rich tomato sauce.' },
+      { id: 'sandwich', tier: 3, cat: 'meal', name: 'Club Sandwich', icon: '🥪', price: 25, bites: 4, sound: 'crunch', crumbs: ['#e8c07a', '#7ac943'], effect: 'full', desc: 'Toasted triple-decker, cut in triangles.' },
+      { id: 'noodles', tier: 3, cat: 'meal', name: 'Cup Noodles', icon: '🍜', price: 20, bites: 4, sound: 'slurp', crumbs: ['#f3d27a', '#ffffff'], effect: 'warm', desc: 'Steaming hot. Watch your tongue!' },
+      { id: 'chips', tier: 3, cat: 'snack', name: 'Potato Chips', icon: '🥔', price: 15, bites: 6, sound: 'crunch', crumbs: ['#f2c94c', '#e0a72e'], effect: 'none', desc: 'The crunchiest bag on board.' },
+      { id: 'popcorn', tier: 3, cat: 'snack', name: 'Movie Popcorn', icon: '🍿', price: 14, bites: 5, sound: 'crunch', crumbs: ['#fff3c4', '#f2c94c'], effect: 'happy', desc: 'Buttery, salty, made for the seat screen.' },
+      { id: 'cookie', tier: 3, cat: 'snack', name: 'Choc Chip Cookie', icon: '🍪', price: 12, bites: 3, sound: 'crunch', crumbs: ['#c98a4a', '#4a2a14'], effect: 'happy', desc: 'Still warm from the galley oven.' },
+      { id: 'cola', tier: 3, cat: 'drink', name: 'Cola', icon: '🥤', price: 15, bites: 3, sound: 'fizzy', crumbs: ['#5a2a14'], effect: 'jump', desc: 'Ice-cold and fizzy. Bouncy legs!' },
+      { id: 'juice', tier: 3, cat: 'drink', name: 'Orange Juice', icon: '🧃', price: 15, bites: 3, sound: 'sip', crumbs: ['#ff9d2e'], effect: 'speed', desc: 'Freshly squeezed vitamin boost.' },
+      { id: 'tea', tier: 3, cat: 'drink', name: 'Hot Tea', icon: '🍵', price: 10, bites: 3, sound: 'sip', crumbs: ['#b5733a'], effect: 'calm', desc: 'A proper cuppa. So relaxing.' },
+      { id: 'burger', tier: 2, cat: 'meal', name: 'Burger & Fries', icon: '🍔', price: 55, bites: 5, sound: 'chew', crumbs: ['#e3a04a', '#7ac943', '#d2412a'], effect: 'full', desc: 'Double patty, cheese, crispy fries.' },
+      { id: 'curry', tier: 2, cat: 'meal', name: 'Spicy Curry', icon: '🍛', price: 50, bites: 5, sound: 'chew', crumbs: ['#e0812a', '#ffffff'], effect: 'spicy', desc: 'Fiery! Fire burps guaranteed.' },
+      { id: 'cheesecake', tier: 2, cat: 'dessert', name: 'Strawberry Cheesecake', icon: '🍰', price: 40, bites: 3, sound: 'creamy', crumbs: ['#fff3d6', '#e8434f'], effect: 'happy', desc: 'Creamy, with a strawberry crown.' },
+      { id: 'smoothie', tier: 2, cat: 'drink', name: 'Berry Smoothie', icon: '🍹', price: 30, bites: 3, sound: 'slurp', crumbs: ['#c03a8a'], effect: 'speed', desc: 'Slurp it through the straw!' },
+      { id: 'coffee', tier: 2, cat: 'drink', name: 'Espresso', icon: '☕', price: 25, bites: 2, sound: 'sip', crumbs: ['#5a3418'], effect: 'turbo', desc: 'Double shot. Sprint like the wind.' },
+      { id: 'steak', tier: 1, cat: 'meal', name: 'Steak & Mash', icon: '🥩', price: 110, bites: 6, sound: 'chew', crumbs: ['#7a3a22', '#f4ecd8'], effect: 'sleepy', desc: 'Fillet, creamy mash, red wine jus.' },
+      { id: 'sushi', tier: 1, cat: 'meal', name: 'Sushi Platter', icon: '🍣', price: 95, bites: 6, sound: 'chew', crumbs: ['#ff8a6a', '#ffffff'], effect: 'full', desc: 'Salmon nigiri and maki rolls.' },
+      { id: 'lavacake', tier: 1, cat: 'dessert', name: 'Lava Cake', icon: '🧁', price: 80, bites: 4, sound: 'creamy', crumbs: ['#4a2414', '#ffffff'], effect: 'happy', desc: 'Molten chocolate centre. Oozy!' },
+      { id: 'mocktail', tier: 1, cat: 'drink', name: 'Sunset Mocktail', icon: '🍸', price: 60, bites: 3, sound: 'fizzy', crumbs: ['#ff7a3a'], effect: 'jump', desc: 'Sparkling passionfruit and orange.' },
+    ],
+  },
 }

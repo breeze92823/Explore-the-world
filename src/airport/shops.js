@@ -1,6 +1,6 @@
 import { Mesh, OctahedronGeometry, SphereGeometry } from 'three'
 import { SHOPS, SHOP_FRONT_Z, T } from './layout.js'
-import { bins, box, ball, col, cyl, mat, placeSign, textSign } from './kit.js'
+import { bevelBox, bins, box, ball, col, cyl, dropGroups, mat, placeSign, textSign } from './kit.js'
 
 // Landside shops under the upper floor: a storefront with sign, shelves of products, display
 // tables, a counter with till, and staff. Each shop registers a shop interactable (prices in coins).
@@ -43,7 +43,7 @@ function shelves(x, z, len, yaw, shop, rows = 4) {
   const along = yaw === 0 ? 'z' : 'x'
   const w = along === 'z' ? 0.5 : len
   const d = along === 'z' ? len : 0.5
-  box(w, 3, d, 'charcoal', x, 1.5, z, { cast: true, col: true })
+  bevelBox(w, 3, d, 'charcoal', x, 1.5, z, { cast: true, col: true, r: 0.03 })
   for (let r = 0; r < rows; r++) {
     const y = 0.5 + r * 0.62
     box(w + 0.02, 0.05, d + 0.02, 'oak', x, y, z)
@@ -65,7 +65,7 @@ const _g = new Map()
 import { BoxGeometry, MeshStandardMaterial } from 'three'
 function boxG(w, h, d) {
   const k = `${w}|${h}|${d}`
-  if (!_g.has(k)) _g.set(k, new BoxGeometry(w, h, d))
+  if (!_g.has(k)) _g.set(k, dropGroups(new BoxGeometry(w, h, d), [3])) // products stand on a shelf: no underside
   return _g.get(k)
 }
 const _m = new Map()
@@ -75,8 +75,8 @@ function colMat(c) {
 }
 
 function counter(x, z, w, shop) {
-  box(w, 1.05, 1.0, 'oak', x, 0.525, z, { cast: true, col: true })
-  box(w + 0.1, 0.06, 1.1, 'black', x, 1.08, z)
+  bevelBox(w, 1.05, 1.0, 'oak', x, 0.525, z, { cast: true, col: true, r: 0.04 })
+  bevelBox(w + 0.1, 0.06, 1.1, 'black', x, 1.08, z, { r: 0.02 })
   box(0.4, 0.3, 0.4, 'charcoal', x - w / 4, 1.26, z)
   box(0.3, 0.02, 0.2, 'green_led', x - w / 4, 1.42, z - 0.1)
   if (shop === 'cafe') {
@@ -106,7 +106,7 @@ function shop(scene, ctx, def, i) {
     const fx = cx + sd * (2.5 + (w / 2 - 2.5) / 2)
     const fw = w / 2 - 2.5
     box(fw, 1.0, 0.25, 'woodDark', fx, 0.5, zf, { cast: true, col: true })
-    box(fw, 2.3, 0.06, 'glass', fx, 2.15, zf)
+    box(fw, 2.34, 0.06, 'glass', fx, 2.15, zf) // 2 cm into the wood sill and the steel header (was flush with both)
     box(fw, 0.1, 0.28, 'steelLight', fx, 3.35, zf)
     box(0.12, 3.4, 0.2, 'steelLight', cx + sd * 2.5, 1.7, zf)
     colBox2(fx - fw / 2, 0, zf - 0.15, fx + fw / 2, 3.4, zf + 0.15)
@@ -127,7 +127,7 @@ function shop(scene, ctx, def, i) {
   counter(cx - 3, zb + 2.6, 4.2, def.id)
   // island display tables
   for (const dx of [-2.2, 2.2]) {
-    box(2.4, 0.9, 1.4, 'oak', cx + dx, 0.45, zm + 1.2, { cast: true, col: true })
+    bevelBox(2.4, 0.9, 1.4, 'oak', cx + dx, 0.45, zm + 1.2, { cast: true, col: true, r: 0.04 })
     for (let k = 0; k < 6; k++) {
       const h = 0.2 + (k % 3) * 0.06
       const p = new Mesh(boxG(0.34, h, 0.3), colMat(PALETTES[def.id][k % PALETTES[def.id].length]))
@@ -156,8 +156,8 @@ export function buildShops(scene, ctx) {
   placeSign(s, 0, 5.6, -44, 0, scene)
   // benches in the concourse
   for (const x of [-30, -16, 0, 16, 30]) {
-    box(2.2, 0.1, 0.6, 'wood', x, 0.5, -49, { col: true })
-    box(2.2, 0.5, 0.08, 'wood', x, 0.8, -49.3)
+    bevelBox(2.2, 0.1, 0.6, 'wood', x, 0.5, -49, { col: true, r: 0.02 })
+    bevelBox(2.2, 0.5, 0.08, 'wood', x, 0.8, -49.3, { r: 0.02 })
     box(0.1, 0.48, 0.5, 'steel', x - 1, 0.24, -49)
     box(0.1, 0.48, 0.5, 'steel', x + 1, 0.24, -49)
   }

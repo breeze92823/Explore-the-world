@@ -1,0 +1,41 @@
+/* Photo mode UI (src/photo.js). Everything else hides while body.photo-mode is set. */
+body.photo-mode .hud,
+body.photo-mode .touch-root,
+body.photo-mode .if-bar,
+body.photo-mode .if-toast,
+body.photo-mode .if-sign { display: none !important; }
+.ph-ui {
+  position: fixed;
+  inset: 0;
+  z-index: 32;
+  pointer-events: none;
+  font-family: Fredoka, system-ui, sans-serif;
+}
+.ph-ui[hidden] { display: none; }
+.ph-ui button {
+  pointer-events: auto;
+  touch-action: manipulation;
+  min-width: 52px;
+  min-height: 52px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 14px;
+  background: rgba(15, 20, 32, 0.82);
+  color: #fff;
+  font: 600 15px Fredoka, system-ui, sans-serif;
+  padding: 6px 14px;
+  cursor: pointer;
+}
+.ph-ui button.on { background: #3b82f6; border-color: #fff; }
+.ph-views { position: absolute; left: 50%; transform: translateX(-50%); top: calc(env(safe-area-inset-top, 0px) + 12px); display: flex; gap: 8px; }
+.ph-orbit { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom, 0px) + 96px); display: none; gap: 8px; }
+.ph-ui.orbit .ph-orbit { display: flex; }
+.ph-main { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom, 0px) + 14px); display: flex; gap: 18px; align-items: center; }
+.ph-ui .ph-shutter { width: 72px; height: 72px; border-radius: 50%; border: 4px solid #fff; background: rgba(255, 255, 255, 0.2); font-size: 30px; }
+.ph-ui .ph-close { border-radius: 50%; width: 52px; height: 52px; }
+.ph-flash { position: fixed; inset: 0; z-index: 33; background: #fff; opacity: 0; pointer-events: none; }
+.ph-flash.go { animation: ph-flash 0.4s ease-out; }
+@keyframes ph-flash { 0% { opacity: 0.9; } 100% { opacity: 0; } }
+@media (max-height: 460px) {
+  .ph-orbit { bottom: calc(env(safe-area-inset-bottom, 0px) + 8px); left: 12px; transform: none; }
+  .ph-main { left: auto; right: 14px; transform: none; bottom: 14px; }
+}
