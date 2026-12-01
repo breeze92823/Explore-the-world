@@ -3,12 +3,14 @@
 // (pose + avatar) so players see each other. Nothing here may throw: offline play always works.
 //
 // Contract (keep in step with the backend's src/constants.ts, sanitize.ts and WorldRoom.ts):
-//   join options  { userId, token, username, pfp, pose, avatar }
-//   client -> srv saveProgress { coins, purchases, stamps, flights, playtime, lastSeen }
-//                 pose { x, y, z, yaw, speed } (~10/s), setAvatar { avatar }, identify { userId, token, username, pfp },
+//   join options  { userId, token, username, pfp, pose, avatar, flair }
+//   client -> srv saveProgress { coins, purchases, stamps, flights, playtime, lastSeen,
+//                                daily, missions, missionsDone, xp, found, owned, equipped, best, week }  (progress.js)
+//                 pose { x, y, z, yaw, speed } (~10/s), setAvatar { avatar }, setFlair { flair }, identify { userId, token, username, pfp },
 //                 emote { id } ('' = stop), adReward { token } -> adRewardResult { ok }
-//   srv -> client progress {...doc} | noProgress | serverError   (private, once per identity)
-//   roster        room.state.players[sessionId] = { username, signedIn, pfp, x, y, z, yaw, speed, avatar, emote }
+//   srv -> client progress {...doc, serverTime} | noProgress { serverTime } | serverError   (private, once per identity)
+//   roster        room.state.players[sessionId] = { username, signedIn, pfp, x, y, z, yaw, speed, avatar, emote, flair }
+//                 flair = "<tier>.<tag>.<trail>" (slugs; frequent-flyer tier + name tag + trail cosmetics)
 import { Client, getStateCallbacks } from '@colyseus/sdk'
 import * as bloxity from './bloxity.js'
 
@@ -45,7 +47,7 @@ function identity() {
   }
 }
 
-// opts: { getProgress(): obj, applyProgress(doc|null): void, getPose(): {x,y,z,yaw,speed}, getAvatar(): string,
+// opts: { getProgress(): obj, applyProgress(doc|null): void, onLoaded(serverTime): void, getPose(): {x,y,z,yaw,speed}, getAvatar(): string, getFlair(): string,
 //         onRoster({ add(id, p), remove(id) }) }
 export function createNet(opts) {
   let room = null
@@ -58,6 +60,7 @@ export function createNet(opts) {
   let debounce = null
   let lastPose = ''
   let lastAvatar = ''
+  let lastFlair = ''
   const state = { connected: false, offline: true, roomId: '' }
   let adResolve = null
 
@@ -85,7 +88,7 @@ export function createNet(opts) {
       return retry()
     }
     try {
-      const joinOpts = { ...id, pose: opts.getPose?.(), avatar: opts.getAvatar?.() || '' }
+      const joinOpts = { ...id, pose: opts.getPose?.(), avatar: opts.getAvatar?.() || '', flair: opts.getFlair?.() || '' }
       // First connect only: a ?roomId= launch (Open Rooms "Join" or a friend invite) goes straight to that room.
       let launched = null
       if (launchId && !DEV_URL) {
@@ -112,6 +115,7 @@ export function createNet(opts) {
       canSave = false
       lastPose = ''
       lastAvatar = ''
+      lastFlair = joinOpts.flair
       wire(r)
       state.roomId = ep.relayRoomId ? `${ep.relayRoomId}~${r.roomId}` : r.roomId
       bloxity.updateRoom(state.roomId)
@@ -132,12 +136,18 @@ export function createNet(opts) {
     r.onMessage('progress', (doc) => {
       try {
         opts.applyProgress?.(doc)
+        opts.onLoaded?.(doc?.serverTime)
       } finally {
         canSave = true
       }
     })
-    r.onMessage('noProgress', () => {
+    r.onMessage('noProgress', (m) => {
       canSave = true
+      try {
+        opts.onLoaded?.(m?.serverTime)
+      } catch (err) {
+        console.warn('[net] onLoaded', err)
+      }
       markDirty() // a new account: store the fresh state straight away
     })
     // The server's verdict on a finished rewarded ad (see verifyAdReward below).
@@ -200,6 +210,11 @@ export function createNet(opts) {
     if (a !== lastAvatar) {
       lastAvatar = a
       room.send('setAvatar', { avatar: a })
+    }
+    const f = opts.getFlair?.() || ''
+    if (f !== lastFlair) {
+      lastFlair = f
+      room.send('setFlair', { flair: f })
     }
   }, POSE_EVERY_MS)
 

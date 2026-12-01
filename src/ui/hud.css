@@ -287,3 +287,34 @@
   position: absolute; left: calc(var(--safe-l, 0px) + 12px); bottom: calc(var(--safe-b) + 8px);
   font: 600 12px/1 system-ui, sans-serif; color: #fff; text-shadow: 0 1px 2px #000; pointer-events: none;
 }
+
+/* --- Engagement: Journey panel, rows, chips, kiosk cabin (src/progress.js) -------- */
+.hud-panel { display: flex; flex-direction: column; max-height: min(100%, 86dvh); }
+.hud-panel-body { overflow: auto; overscroll-behavior: contain; touch-action: pan-y; min-height: 0; flex: 1; padding-right: 2px; }
+.hud-tabs { display: flex; gap: 6px; margin: 0 0 12px; overflow-x: auto; touch-action: pan-x; flex: none; }
+.hud-tab { min-height: 44px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.06); font-weight: 600; font-size: 14px; white-space: nowrap; flex: none; }
+.hud-tab.on { background: var(--blue); border-color: var(--blue); }
+.hud-sec { margin: 8px 2px 0; color: var(--grey); font-size: 12.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+.hud-rowi { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 8px 12px; background: rgba(255, 255, 255, 0.07); border-radius: 14px; font-weight: 600; font-size: 15px; }
+.hud-rowi.done { background: rgba(34, 197, 94, 0.16); }
+.hud-rowi.ready { background: rgba(245, 184, 46, 0.2); box-shadow: inset 0 0 0 2px rgba(245, 184, 46, 0.55); }
+.hud-rowi.locked { opacity: 0.55; }
+.hud-rowi-ico { width: 36px; text-align: center; font-size: 24px; flex: none; }
+.hud-bar2 { height: 8px; border-radius: 99px; background: rgba(255, 255, 255, 0.12); overflow: hidden; margin-top: 6px; }
+.hud-bar2 i { display: block; height: 100%; background: linear-gradient(90deg, var(--blue), #60d0ff); border-radius: 99px; }
+.hud-btn.small { min-height: 44px; padding: 0 16px; font-size: 14px; flex: none; }
+.hud-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; margin: 6px 0 14px; }
+.hud-day { border-radius: 12px; padding: 8px 2px; text-align: center; background: rgba(255, 255, 255, 0.07); font-size: clamp(11px, 2.8vw, 13px); font-weight: 600; }
+.hud-day b { display: block; font-size: clamp(13px, 3.6vw, 17px); color: var(--gold); }
+.hud-day.got { background: rgba(34, 197, 94, 0.22); }
+.hud-day.today { background: rgba(245, 184, 46, 0.25); box-shadow: inset 0 0 0 2px var(--gold); animation: hud-pop 0.4s; }
+.hud-big { text-align: center; font-size: clamp(20px, 5vw, 26px); font-weight: 700; margin: 4px 0 2px; }
+.hud-center { text-align: center; color: var(--grey); margin-bottom: 10px; }
+.hud-chips { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.hud-chip { padding: 4px 10px; border-radius: 999px; background: var(--ink); border: 1px solid var(--line); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.hud-side-btn.alert { background: #b7791f; border-color: var(--gold); animation: hud-pulse 1.6s ease-in-out infinite; }
+@keyframes hud-pulse { 50% { box-shadow: 0 0 0 4px rgba(245, 184, 46, 0.35); } }
+.hud-hot { display: inline-block; margin-left: 4px; padding: 1px 8px; border-radius: 999px; background: #d62839; color: #fff; font-size: 11.5px; vertical-align: middle; }
+.hud-item-note { color: #8ee6a8; font-size: 12px; font-weight: 600; }
+.hud-price s { color: var(--grey); font-weight: 500; }
+.hud-seats.biz { grid-template-columns: repeat(5, 1fr); max-width: 280px; }

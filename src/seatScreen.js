@@ -1,6 +1,7 @@
 import { GAME } from './airport/layout.js'
 import { playSfx } from './audio.js'
 import './ui/seatScreen.css'
+import { gameEvent } from './events.js'
 
 // The seat-back screen (T / SCREEN on the seat bar): a full-screen overlay with
 //   FLIGHT MAP   the route and how far along you are (S.cruiseLeft),
@@ -11,7 +12,7 @@ import './ui/seatScreen.css'
 const SCREEN = { gameSeconds: 25, coinsPerGame: 5, goal: { snow: 12, tap: 12 } }
 const rr = (a, b) => a + Math.random() * (b - a)
 
-export function createSeatScreen({ S, earn, toast }) {
+export function createSeatScreen({ S, earn, toast, perk }) {
   const root = document.createElement('div')
   root.className = 'ss-root'
   root.hidden = true
@@ -171,12 +172,14 @@ export function createSeatScreen({ S, earn, toast }) {
       st.over = true
       const goal = SCREEN.goal[kind]
       let msg = `Score ${st.score}. Tap to play again.`
+      gameEvent('score', { game: kind, score: st.score, goal: st.score >= goal })
+      const prize = SCREEN.coinsPerGame * (perk?.('screen2x') ? 2 : 1) // earbuds / headphones perk
       if (st.score >= goal && !paid[kind]) {
         paid[kind] = true
-        earn(SCREEN.coinsPerGame)
+        earn(prize)
         playSfx('yum')
-        msg = `Score ${st.score}: +${SCREEN.coinsPerGame} coins! Tap to play again.`
-        toast(`Nice game! +${SCREEN.coinsPerGame} coins`, 'good')
+        msg = `Score ${st.score}: +${prize} coins! Tap to play again.`
+        toast(`Nice game! +${prize} coins`, 'good')
       } else if (st.score >= goal) msg = `Score ${st.score}. (Prize already claimed this flight.) Tap to play again.`
       else msg = `Score ${st.score} (need ${goal}). Tap to play again.`
       hud.textContent = msg

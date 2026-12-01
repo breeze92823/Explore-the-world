@@ -67,3 +67,11 @@ export function makeTray() {
   }
   return g
 }
+
+// Swaps a makeSuitcase() group's shell colour (body = child 0, the five ribs = children 1-5). Cosmetic
+// suitcases from the Journey > Style tab (progress.js); materials come from the shared cache.
+export function recolorSuitcase(g, color) {
+  const kids = g.children
+  if (kids[0]?.isMesh) kids[0].material = m(color, { roughness: 0.4 })
+  for (let i = 1; i <= 5; i++) if (kids[i]?.isMesh) kids[i].material = m(shade(color), { roughness: 0.35 })
+}

@@ -83,4 +83,5 @@ export const FLIGHTS = [
   { code: 'RJ330', dest: 'Rome', city: 'FCO', airline: 'RomaJet', gate: '3', time: '10:05' },
   { code: 'TA440', dest: 'Edinburgh', city: 'EDI', airline: 'Tarton Air', gate: '4', time: '10:30' },
   { code: 'SF550', dest: 'Lapland', city: 'LAP', airline: 'Snowfall Air', gate: '5', time: '10:55' },
+  { code: 'NA660', dest: 'Reykjavik', city: 'KEF', airline: 'Northern Air', gate: '6', time: '11:20' },
 ]

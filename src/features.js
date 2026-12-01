@@ -4,6 +4,7 @@
 import * as THREE from 'three'
 import * as bloxity from './bloxity.js'
 import { setBreakMuted, setMasterVolume, setMusicVolume } from './audio.js'
+import { onGameEvent } from './events.js'
 
 const REWARD_COINS = 150 // coins for a completed rewarded ad (shop prices are in coins only)
 const REWARD_COOLDOWN_MS = 90_000
@@ -64,7 +65,7 @@ export function installFeatures({ hud, game, playerGroup, getAnimator, remotes, 
       hud.setSideButton('ad', { label: wait > 0 ? `Bonus in ${wait}s` : `Watch ad: +${REWARD_COINS}`, onClick: watchAd, disabled: rewardBusy || wait > 0 })
     } else hud.setSideButton('ad', null)
     hud.setSideButton('friends', bloxity.authState.user ? { label: 'Friends', onClick: openFriends } : null)
-    hud.setSideButton('lb', bloxity.leaderboardSupported() ? { label: 'Leaderboard', onClick: () => bloxity.openLeaderboard('flights') } : null)
+    hud.setSideButton('lb', bloxity.leaderboardSupported() ? { label: 'Leaderboard', onClick: pickBoard } : null)
   }
   setInterval(refreshButtons, 1000)
 
@@ -104,20 +105,42 @@ export function installFeatures({ hud, game, playerGroup, getAnimator, remotes, 
   }, 500)
 
   // --- Leaderboards ---------------------------------------------------------------------------------
-  bloxity.defineLeaderboards([
+  const BOARDS = [
     { id: 'flights', label: 'Flights taken', order: 'desc', mode: 'best', format: 'number', reset: 'none' },
+    { id: 'flights-week', label: 'Flights this week', order: 'desc', mode: 'best', format: 'number', reset: 'weekly' },
     { id: 'stamps', label: 'Passport stamps', order: 'desc', mode: 'best', format: 'number', reset: 'none' },
-  ])
+    { id: 'globes', label: 'Snow globes found', order: 'desc', mode: 'best', format: 'number', reset: 'none' },
+    { id: 'arcade', label: 'Seat-screen high score', order: 'desc', mode: 'best', format: 'number', reset: 'none' },
+  ]
+  bloxity.defineLeaderboards(BOARDS)
+  async function pickBoard() {
+    const id = await hud.dialog({ title: 'Leaderboards', subtitle: 'Pick a board', icon: 'info', choices: BOARDS.map((b) => ({ id: b.id, label: b.label, sub: b.reset === 'weekly' ? 'Resets every week' : 'All time' })), cancel: true })
+    if (id) bloxity.openLeaderboard(id)
+  }
   function submitScores() {
     const S = game.S
+    const P = game.progress?.P
     if (S.flights > 0) bloxity.submitScore('flights', S.flights)
     if (S.stamps.length > 0) bloxity.submitScore('stamps', S.stamps.length)
+    if (P?.week?.flights > 0) bloxity.submitScore('flights-week', P.week.flights)
+    const globes = (P?.found || []).filter((id) => id.startsWith('g-')).length
+    if (globes > 0) bloxity.submitScore('globes', globes)
+    const arcade = Math.max(0, ...Object.values(P?.best || {}))
+    if (arcade > 0) bloxity.submitScore('arcade', arcade)
   }
-  // Called by game.js milestones: 'flight' | 'stamp' | 'purchase' | 'hydrate'.
+  // Called by game.js milestones: 'flight' | 'stamp' | 'purchase' | 'hydrate'; plus progress events below.
   state.onGameEvent = (name) => {
     if (name === 'flight' || name === 'hydrate') submitScores()
     if (name === 'flight') resultsUntil = Date.now() + 15_000
   }
+  // Globe finds and seat-screen scores update their boards too (throttled to one submit per 20 s).
+  let lastSubmit = 0
+  onGameEvent((kind) => {
+    if ((kind === 'globe' || kind === 'score') && Date.now() - lastSubmit > 20_000) {
+      lastSubmit = Date.now()
+      setTimeout(submitScores, 500)
+    }
+  })
 
   // --- Chat bubbles over the speaker's head ---------------------------------------------------------------
   const bubbles = new Map() // target Object3D -> { remove() }
