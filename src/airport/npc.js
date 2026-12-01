@@ -1,4 +1,5 @@
-import { BoxGeometry, CanvasTexture, ConeGeometry, CylinderGeometry, Group, Mesh, MeshStandardMaterial, Sprite, SpriteMaterial, SphereGeometry, SRGBColorSpace } from 'three'
+import { BoxGeometry, BufferAttribute, Color, CanvasTexture, ConeGeometry, CylinderGeometry, Group, Mesh, MeshStandardMaterial, Sprite, SpriteMaterial, SphereGeometry, SRGBColorSpace } from 'three'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { mulberry32 } from '../textures.js'
 import { makeSuitcase } from './props.js'
 import { T } from './layout.js'
@@ -65,57 +66,84 @@ function faceMat(skin, kind) {
   return m
 }
 
+const vcMat = new MeshStandardMaterial({ vertexColors: true, roughness: 0.7 })
+const _c = new Color()
+// Part geometries merged per limb with vertex colours: 7 meshes per person instead of 16 (draw calls).
+function part(items) {
+  const geos = items.map(([g, color, x, y, z, rx = 0]) => {
+    const c = g.clone()
+    if (rx) c.rotateX(rx)
+    c.translate(x, y, z)
+    _c.set(color)
+    const n = c.attributes.position.count
+    const arr = new Float32Array(n * 3)
+    for (let i = 0; i < n; i++) {
+      arr[i * 3] = _c.r
+      arr[i * 3 + 1] = _c.g
+      arr[i * 3 + 2] = _c.b
+    }
+    c.setAttribute('color', new BufferAttribute(arr, 3))
+    return c.index ? c.toNonIndexed() : c
+  })
+  return mergeGeometries(geos)
+}
+
 export function makeHumanoid(opts = {}) {
   const rand = opts.rand || Math.random
   const [shirt, pants, accent] = opts.uniform ? UNIFORMS[opts.uniform] : [opts.shirt || PASSENGER_SHIRTS[Math.floor(rand() * PASSENGER_SHIRTS.length)], opts.pants || '#2b3345', '#ffffff']
   const skin = SKINS[Math.floor(rand() * SKINS.length)]
+  const hair = HAIRS[Math.floor(rand() * HAIRS.length)]
   const root = new Group()
   const body = new Group()
   root.add(body)
-  const mk = (g, m, x, y, z, parent = body) => {
+  const mesh = (g, m, parent, x = 0, y = 0, z = 0) => {
     const me = new Mesh(g, m)
     me.position.set(x, y, z)
-    me.castShadow = true
+    me.castShadow = false
     parent.add(me)
     return me
   }
+  const legGeo = part([[geo.leg, pants, 0, -0.39, 0], [new BoxGeometry(0.22, 0.08, 0.3), '#141414', 0, -0.78, 0.04]])
   const legL = new Group()
   const legR = new Group()
   legL.position.set(-0.11, 0.8, 0)
   legR.position.set(0.11, 0.8, 0)
-  mk(geo.leg, mt(pants), 0, -0.39, 0, legL)
-  mk(geo.leg, mt(pants), 0, -0.39, 0, legR)
-  mk(new BoxGeometry(0.22, 0.08, 0.3), mt('#141414'), 0, -0.78, 0.04, legL)
-  mk(new BoxGeometry(0.22, 0.08, 0.3), mt('#141414'), 0, -0.78, 0.04, legR)
+  mesh(legGeo, vcMat, legL)
+  mesh(legGeo, vcMat, legR)
   body.add(legL, legR)
-  const torso = mk(geo.torso, mt(shirt), 0, 1.13, 0)
-  if (opts.uniform) {
-    mk(geo.tie, mt(accent), 0, 1.15, 0.145)
-    mk(new BoxGeometry(0.1, 0.04, 0.02), mt('#d9b24a'), 0.14, 1.3, 0.146)
-  }
+  const torsoItems = [[geo.torso, shirt, 0, 1.13, 0]]
+  if (opts.uniform) torsoItems.push([geo.tie, accent, 0, 1.15, 0.145], [new BoxGeometry(0.1, 0.04, 0.02), '#d9b24a', 0.14, 1.3, 0.146])
+  const torso = mesh(part(torsoItems), vcMat, body)
+  const armGeo = part([[geo.arm, shirt, 0, -0.29, 0], [new BoxGeometry(0.13, 0.13, 0.13), skin, 0, -0.64, 0]])
   const armL = new Group()
   const armR = new Group()
   armL.position.set(-0.34, 1.42, 0)
   armR.position.set(0.34, 1.42, 0)
-  mk(geo.arm, mt(shirt), 0, -0.29, 0, armL)
-  mk(geo.arm, mt(shirt), 0, -0.29, 0, armR)
-  mk(new BoxGeometry(0.13, 0.13, 0.13), mt(skin), 0, -0.64, 0, armL)
-  mk(new BoxGeometry(0.13, 0.13, 0.13), mt(skin), 0, -0.64, 0, armR)
+  mesh(armGeo, vcMat, armL)
+  mesh(armGeo, vcMat, armR)
   body.add(armL, armR)
   const head = new Group()
   head.position.set(0, 1.6, 0)
   body.add(head)
-  mk(geo.head, faceMat(skin, Math.floor(rand() * 2)), 0, 0.17, 0, head)
-  mk(geo.hair, mt(HAIRS[Math.floor(rand() * HAIRS.length)]), 0, 0.33, -0.01, head)
-  if (opts.hat === 'pillbox') {
-    mk(geo.pill, mt('#d01f2e'), 0.02, 0.4, 0, head).rotation.z = 0.12
-  } else if (opts.hat) {
-    mk(geo.brim, mt('#ffffff'), 0, 0.37, 0, head)
-    const cone = mk(geo.cone, mt('#d01f2e'), 0, 0.55, -0.02, head)
-    cone.rotation.x = -0.18
-    mk(geo.ball, mt('#ffffff'), 0, 0.7, -0.09, head)
-  }
-  root.userData = { legL, legR, armL, armR, head, body, torso }
+  mesh(geo.head, faceMat(skin, Math.floor(rand() * 2)), head, 0, 0.17, 0)
+  const gear = [[geo.hair, hair, 0, 0.33, -0.01]]
+  if (opts.hat === 'pillbox') gear.push([geo.pill, '#d01f2e', 0.02, 0.4, 0])
+  else if (opts.hat) gear.push([geo.brim, '#ffffff', 0, 0.37, 0], [geo.cone, '#d01f2e', 0, 0.55, -0.02, -0.18], [geo.ball, '#ffffff', 0, 0.7, -0.09])
+  mesh(part(gear), vcMat, head)
+  // far LOD: the whole body merged in rest pose (1 draw call instead of 7), used beyond ~16 m
+  const lodItems = [
+    [geo.leg, pants, -0.11, 0.41, 0], [geo.leg, pants, 0.11, 0.41, 0],
+    [new BoxGeometry(0.22, 0.08, 0.3), '#141414', -0.11, 0.02, 0.04], [new BoxGeometry(0.22, 0.08, 0.3), '#141414', 0.11, 0.02, 0.04],
+    ...torsoItems,
+    [geo.arm, shirt, -0.34, 1.13, 0], [geo.arm, shirt, 0.34, 1.13, 0],
+    [new BoxGeometry(0.13, 0.13, 0.13), skin, -0.34, 0.78, 0], [new BoxGeometry(0.13, 0.13, 0.13), skin, 0.34, 0.78, 0],
+    [geo.head, skin, 0, 1.77, 0],
+    ...gear.map(([g, c, x, y, z, rx]) => [g, c, x, y + 1.6, z, rx]),
+  ]
+  const lod = new Mesh(part(lodItems), vcMat)
+  lod.visible = false
+  root.add(lod)
+  root.userData = { legL, legR, armL, armR, head, body, torso, lod }
   return root
 }
 
@@ -207,11 +235,18 @@ export function createNpcs(scene, list) {
       const dist = Math.hypot(dx, dz)
       const sameFloor = Math.abs(player.y - n.y) < 3
       // distance culling: skip animation work for far NPCs
-      if (dist > 80) {
+      if (dist > 35) {
         n.g.visible = false
         continue
       }
       n.g.visible = true
+      const far = dist > 16 && n.spec.pose !== 'seated' && n.speaking <= 0
+      if (far !== n.far) {
+        n.far = far
+        u.lod.visible = far
+        u.body.visible = !far
+      }
+      if (far && !n.walk) continue
       let moving = false
       if (n.walk) {
         const target = n.walk[n.wp]

@@ -118,7 +118,7 @@ function shop(scene, ctx, def, i) {
   // warm light fins in the ceiling
   for (const lz of [zf - 2, zf - 6, zf - 10]) box(w - 1, 0.06, 0.4, 'light', cx, T.UP - T.slab - 0.06, lz)
   // floor panel colour change
-  box(w - 0.4, 0.02, depth, def.id === 'cafe' ? 'woodDark' : 'carpetBlue', cx, 0.03, zm)
+  box(w - 0.4, 0.02, depth, def.id === 'cafe' ? 'woodDark' : 'carpetBlue', cx, 0.06, zm)
   // shelves on the side walls and back wall
   shelves(x0 + 0.5, zm - 1.5, depth - 5, 0, def.id, 4)
   shelves(x1 - 0.5, zm - 1.5, depth - 5, 0, def.id, 4)

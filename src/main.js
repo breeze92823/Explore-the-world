@@ -1,15 +1,15 @@
 import { ACESFilmicToneMapping, Clock, Group, PCFSoftShadowMap, PerspectiveCamera, Scene, SRGBColorSpace, WebGLRenderer } from 'three'
-import { CAMERA, graphicsPreset, RENDER } from './config.js'
+import { CAMERA, DEFAULT_GRAPHICS, graphicsPreset, RENDER } from './config.js'
 import * as bloxity from './bloxity.js'
 import { install as installInput, onKey } from './input.js'
 import { installTouch } from './touch.js'
 import { createPlayerBody, interpolate as interpolatePlayer, player, resetPlayer, respawn } from './player.js'
 import { setCameraSensitivity, syncYawToPlayer, update as updateCamera } from './camera.js'
-import { onModeChanged, toggleMode } from './modes.js'
+import { onModeChanged, setMode, toggleMode } from './modes.js'
 import { bodyCount, initPhysics, stepPhysics } from './physics.js'
 import { createLighting } from './lighting.js'
 import { createClouds } from './world.js'
-import { bakeAll } from './airport/kit.js'
+import { bakeAll, bakeAtlasSigns, setSignAtlas } from './airport/kit.js'
 import { buildTerminal } from './airport/terminal.js'
 import { buildLandside } from './airport/landside.js'
 import { buildCheckIn } from './airport/checkin.js'
@@ -19,9 +19,10 @@ import { createNpcs, walkers } from './airport/npc.js'
 import { createGame } from './airport/game.js'
 import { makeSuitcase } from './airport/props.js'
 import { buildAirside } from './airport/airside.js'
-const planeMod = Object.values(import.meta.glob('./airport/plane.js', { eager: true }))[0] // phase 3 cabin (optional until built)
-import { initAudio, updateAudio } from './audio.js'
+import { buildPlane } from './airport/plane.js'
+import { initAudio, playSfx, updateAudio } from './audio.js'
 import { createHud } from './ui/hud.js'
+import { createTools } from './ui/tools.js'
 import { inputState } from './input.js'
 import { getYaw } from './camera.js'
 import { mulberry32 } from './textures.js'
@@ -95,14 +96,21 @@ const terminal = buildTerminal(scene)
 buildCheckIn(scene, ctx)
 buildShops(scene, ctx)
 const security = buildSecurity(scene, ctx)
+setSignAtlas(false) // airside and the cabin manage their own sign canvases
 const airside = buildAirside(scene, ctx)
-const plane = planeMod ? planeMod.buildPlane(scene, ctx) : { update() {}, bridgeEntry: { x: 0, y: 0, z: 0 }, takeoff: null }
+const plane = buildPlane(scene, ctx)
+setSignAtlas(true)
 const rand = mulberry32(555)
 ctx.npcs.push(
   ...walkers(rand, 6, [{ x0: -6, x1: 6, z0: -24, z1: -3 }, { x0: -40, x1: 40, z0: 3, z1: 7 }, { x0: -27.5, x1: -24.5, z0: -10, z1: 8 }, { x0: 24.5, x1: 27.5, z0: -10, z1: 8 }, { x0: -40, x1: 40, z0: -52, z1: -50.5 }], 0),
   ...walkers(rand, 3, [{ x0: -8, x1: 8, z0: -45, z1: -40 }], T.UP),
 )
 bakeAll(scene) // merges every static prop per material
+bakeAtlasSigns(scene) // and every static sign into a few chunked meshes
+// loose (unbaked) meshes are small props and signs: they do not cast shadows (halves the shadow pass cost)
+scene.traverse((o) => {
+  if (o.isMesh && o.matrixAutoUpdate && o.castShadow && !o.userData.keepShadow) o.castShadow = false
+})
 initAudio()
 const hud = createHud()
 createPlayerBody()
@@ -146,6 +154,10 @@ function setSeated(on, seat) {
   }
 }
 const npcSys = createNpcs(scene, ctx.npcs)
+plane.onEvent = (name) => {
+  if (name === 'seatbelt-ding') playSfx('chime')
+  else if (name === 'liftoff') playSfx('boarding-chime')
+}
 const game = createGame({ scene, hud, ctx, npcs: npcSys, security, player, teleport: (x, y, z, facing) => { resetPlayer({ x, y, z }, facing); syncYawToPlayer() }, airside, plane, playerBag, bloxity, setSeated })
 
 async function loadAvatar() {
@@ -211,6 +223,7 @@ function audioState(p) {
 const clock = new Clock()
 let shownLoading = true
 let readySince = 0
+let inCabin = false
 
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.1) // clamp huge frames (tab switch, breakpoint)
@@ -237,7 +250,17 @@ renderer.setAnimationLoop(() => {
     turn: 0,
   })
 
+  // the cabin is only 2.2 m high: always first person in there
+  if (player.position.x > 500 !== inCabin) {
+    inCabin = player.position.x > 500
+    setMode(inCabin ? 'player' : 'character')
+  }
   updateCamera(camera, dt)
+  if (seated) camera.position.y -= 0.38 // seated eye height
+  if (plane.shake) {
+    camera.position.x += (Math.random() - 0.5) * 0.03 * plane.shake
+    camera.position.y += (Math.random() - 0.5) * 0.03 * plane.shake
+  }
   terminal.update(dt, elapsed, player, npcSys.npcs.filter((n) => n.walk).map((n) => n.g.position))
   landside.update(dt, elapsed, player.position)
   security.update(dt, elapsed)
@@ -259,6 +282,8 @@ renderer.setAnimationLoop(() => {
   }
 })
 
+let quality = bloxity.settings.graphics_quality || DEFAULT_GRAPHICS
+createTools({ hud, renderer, game: { useItem: game.useItem, scene, camera }, getItems: game.items, setQuality: (q) => { quality = q; applySetting('graphics_quality', q) }, getQuality: () => quality, sfx: playSfx })
 window.addEventListener('beforeunload', bloxity.teardown)
 
 // Dev-only console hook, e.g. __game.teleport(-24, 0, 6, Math.PI / 2)

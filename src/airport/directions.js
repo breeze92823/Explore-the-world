@@ -28,6 +28,13 @@ export function buildRoute(from, target) {
     push(ESC.xs[1], T.UP, T.mezzZ - 1)
     push(ESC.xs[1], 0, ESC.zBottom + 1)
   }
+  if (target.z < T.zB - 4) {
+    if (pts[pts.length - 1].z > T.zB) {
+      push(0, T.UP, -62.5)
+      push(0, T.UP, -76)
+    }
+    if (Math.abs(target.x) > 4) push(0, T.UP, target.z)
+  }
   push(target.x, target.y, target.z)
   return pts
 }

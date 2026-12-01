@@ -253,6 +253,7 @@
 .hud-stamp.full small { display: block; font-weight: 500; }
 
 @media (max-width: 640px), (max-height: 500px) {
+  .hud-top { top: calc(var(--top) + 54px); } /* the coin chip owns the top row on phones */
   .hud-obj-title { font-size: 15px; }
   .hud-obj-sub { font-size: 12.5px; flex-basis: 100%; }
   .hud-obj { border-radius: 24px; }

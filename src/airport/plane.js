@@ -360,10 +360,10 @@ export function buildPlane(scene, ctx) {
   // ---- cabin shell visuals --------------------------------------------------------------------------
   const L = REAR - FRONT
   const zm = (REAR + FRONT) / 2
-  plane(2 * WALL, L, tiledMat('carpetBlue', 2 * WALL, L, 2), OX, 0.012, OZ + zm)
-  B(1.2, 0.012, L - 0.4, '#101a3a' && mat('navy'), 0, 0.016, zm) // aisle runner
+  plane(2 * WALL, L, tiledMat('carpetBlue', 2 * WALL, L, 2), OX, 0.02, OZ + zm)
+  B(1.2, 0.012, L - 0.4, '#101a3a' && mat('navy'), 0, 0.04, zm) // aisle runner
   for (const sx of [-1, 1]) {
-    B(0.04, 0.01, L - 1.2, PATH_GREEN, sx * 0.8, 0.026, zm)
+    B(0.04, 0.01, L - 1.2, PATH_GREEN, sx * 0.8, 0.06, zm)
     B(0.06, 1.8, L, C.cabin, sx * (WALL - 0.03), 0.9, zm, { cast: true })
     B(0.08, 0.5, L, C.grey, sx * (WALL - 0.04), 0.25, zm)
     B(0.12, 2.9, L + 0.2, C.white, sx * (WALL + 0.12), 1.45, zm, { cast: true }) // hull skin (shadow caster)

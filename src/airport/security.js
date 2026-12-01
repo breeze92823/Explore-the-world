@@ -177,10 +177,14 @@ export function buildSecurity(scene, ctx) {
     archLight.position.set(c, Y + 2.84, SEC.archZ)
     scene.add(archLight)
     lane.archMat = archMat
+    // glass screen from the right arch post to the lane partition so nobody walks around the arch
+    box(2.9, 2.3, 0.08, 'glassTint', c + 3.0, Y + 1.15, SEC.archZ)
+    box(2.9, 0.12, 0.14, 'steelLight', c + 3.0, Y + 0.08, SEC.archZ)
+    colBox(c + 1.45, Y, SEC.archZ - 0.12, c + 4.55, Y + 2.4, SEC.archZ + 0.12)
     const ss = stepsSign(c)
     placeSign(ss, c, Y + 2.9, SEC.archZ + 0.4, 0, scene)
     // staff by the arch
-    ctx.npcs.push({ type: 'staff', x: c + 3.4, z: SEC.archZ - 0.6, y: Y, yaw: Math.PI * 0.5, uniform: 'lightblue', hat: true, line: 'Thank you! Now walk through the arch.', role: 'arch', lane: i })
+    ctx.npcs.push({ type: 'staff', x: c + 3.2, z: SEC.archZ - 1.2, y: Y, yaw: Math.PI, uniform: 'lightblue', hat: true, line: 'Thank you! Now walk through the arch.', role: 'arch', lane: i })
     // paths on the floor (blue chevrons)
     for (let k = 0; k < 4; k++) box(0.4, 0.015, 0.14, 'blue', c - 1.8, Y + 0.03, -49.5 - k * 0.8, { rz: 0 })
 

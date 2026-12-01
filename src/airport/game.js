@@ -52,7 +52,7 @@ export function createGame({ scene, hud, ctx, npcs, security, player, teleport, 
   hud.onSfx((n) => playSfx(n))
   hud.setCoins(S.coins, { animate: false })
   hotbar()
-  hud.onHotbarSelect((id) => {
+  const useItem = (id) => {
     hotbar(id)
     if (id === 'passport') hud.passport({ name: passengerName(), stamps: S.stamps })
     else if (id === 'boarding') hud.showCard({ id: 'bp', title: `${S.flight.code} to ${S.flight.dest}`, body: `Gate ${S.flight.gate} · Seat ${S.seat || '—'} · ${S.flight.airline}`, icon: 'ticket', duration: 5 })
@@ -60,7 +60,8 @@ export function createGame({ scene, hud, ctx, npcs, security, player, teleport, 
       const it = S.items.find((i) => i.id === id)
       hud.showCard({ id: 'item', title: it?.label || 'Item', body: 'Enjoy it later at your seat.', icon: 'bag', duration: 3 })
     }
-  })
+  }
+  hud.onHotbarSelect(useItem)
 
   // ---- Route / directions ----------------------------------------------------------------------------
   function target() {
@@ -78,6 +79,13 @@ export function createGame({ scene, hud, ctx, npcs, security, player, teleport, 
       if (S.secStep === 2) return { x: lx, y: T.UP, z: SEC.archZ - 3.5 }
       return { x: lx - 1.9, y: T.UP, z: SEC.collectZ + 0.4 }
     }
+    if (S.stage === 'onboard' || S.stage === 'flying') {
+      let b = null
+      for (const i of ctx.interactables) if (i.kind === 'seat' && i.cabinClass !== 'business' && (!b || Math.hypot(i.x - p.x, i.z - p.z) < Math.hypot(b.x - p.x, b.z - p.z))) b = i
+      return b ? { x: b.x, y: 0, z: b.z } : { x: p.x, y: 0, z: p.z - 10 }
+    }
+    const gi = ctx.interactables.find((i) => i.kind === 'gate' && String(i.gate) === String(S.flight?.gate))
+    if (gi) return { x: gi.x, y: T.UP, z: gi.z + 1.5 }
     const g = gate()
     if (g) return { x: g.x, y: T.UP, z: g.z + 6 }
     return { x: SECURITY_EXIT.x, y: T.UP, z: -80 }
@@ -259,6 +267,7 @@ export function createGame({ scene, hud, ctx, npcs, security, player, teleport, 
     }
   }
   function boardPlane() {
+    hud.showCard({ id: 'bpc', title: 'Boarding pass checked', body: `${S.flight.code}, Gate ${S.flight.gate}. Enjoy your flight`, icon: 'check', tone: 'success', duration: 3 })
     hud.showFade(500).then(() => {
       toStage('onboard')
       S.zone = 'plane'
@@ -271,8 +280,11 @@ export function createGame({ scene, hud, ctx, npcs, security, player, teleport, 
     })
   }
   function sit(it) {
-    const seat = it.seat || { x: it.x, y: 0, z: it.z, yaw: it.seatYaw || 0 }
+    const seat = it.seat || { x: it.x, y: Math.max(0, (it.y ?? 1.3) - 1.3), z: it.z, yaw: it.seatYaw || 0 }
     S.seated = true
+    S.exitPos = it.exit || { x: p0().x, y: p0().y, z: p0().z }
+    S.seatId = it.id
+    S.tray = false
     setSeated?.(true, seat)
     hud.showPrompt(null)
     if (S.stage === 'onboard' && it.kind === 'seat') {
@@ -288,10 +300,14 @@ export function createGame({ scene, hud, ctx, npcs, security, player, teleport, 
       }, 20000)
     }
   }
+  const p0 = () => player.position
   function stand() {
     if (!S.seated) return
     S.seated = false
     setSeated?.(false)
+    if (S.exitPos) teleport(S.exitPos.x, S.exitPos.y ?? 0, S.exitPos.z, Math.PI)
+    if (S.tray) plane.setTray?.(S.seatId, false)
+    S.tray = false
   }
 
   // ---- Frame update -------------------------------------------------------------------------------------
@@ -311,7 +327,7 @@ export function createGame({ scene, hud, ctx, npcs, security, player, teleport, 
         if (S.stage === 'airside' || S.stage === 'security') {
           toStage(S.cleared ? 'boarding' : S.stage)
         }
-        hud.showCard({ id: 'brd', title: `Boarding now at Gate ${S.flight.gate}`, body: 'Head to your gate with your boarding pass.', icon: 'plane', duration: 7 })
+        hud.showCard({ id: 'brd', title: `Boarding now at Gate ${S.flight.gate}`, body: 'Walk to your gate, or skip the walk.', icon: 'plane', button: 'Teleport onboard', onButton: () => S.cleared && boardPlane(), duration: 0 })
         announce(`Flight ${S.flight.code} to ${S.flight.dest} is now boarding at Gate ${S.flight.gate}.`)
       }
     } else if (S.boarding && S.countdown > 0 && S.stage !== 'flying') S.countdown -= dt
@@ -361,10 +377,10 @@ export function createGame({ scene, hud, ctx, npcs, security, player, teleport, 
         }
       }
     }
-    const key = best ? `${best.it.id}|${best.pr.verb}` : S.seated ? 'seated' : ''
+    const key = best ? `${best.it.id}|${best.pr.verb}` : S.seated ? `seated${S.tray}` : ''
     if (key !== promptKey) {
       promptKey = key
-      if (S.seated) hud.showPrompt(null)
+      if (S.seated) hud.showPrompt(S.seatId ? { key: 'E', object: 'Seat', verb: S.tray ? 'Raise tray' : 'Lower tray' } : null)
       else hud.showPrompt(best ? { key: 'E', object: best.pr.object, verb: best.pr.verb } : null)
     }
     directions.update(dt, t, p)
@@ -375,7 +391,11 @@ export function createGame({ scene, hud, ctx, npcs, security, player, teleport, 
     }
   }
   hud.onPrompt(() => {
-    if (best) use(best.it)
+    if (S.seated && S.seatId && String(S.seatId).startsWith('seat')) {
+      S.tray = !S.tray
+      plane.setTray?.(S.seatId, S.tray)
+      playSfx('ui-click')
+    } else if (best) use(best.it)
   })
 
   // start
@@ -387,6 +407,8 @@ export function createGame({ scene, hud, ctx, npcs, security, player, teleport, 
 
   return {
     S,
+    useItem,
+    items: () => S.items,
     update,
     stand,
     use,

@@ -13,7 +13,9 @@ import {
   RepeatWrapping,
   SphereGeometry,
   SRGBColorSpace,
+  Vector3,
 } from 'three'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { bake } from '../bake.js'
 import { RAPIER, addFixed } from '../physics.js'
 import { mulberry32, toTexture } from '../textures.js'
@@ -279,9 +281,75 @@ const fontJobs = []
 export const SIGN_FONT = '"Fredoka", "Segoe UI", system-ui, sans-serif'
 if (document.fonts?.load) document.fonts.load('600 64px Fredoka').then(() => fontJobs.forEach((f) => f())).catch(() => {})
 
+// ---- Sign atlas: static emissive signs share ONE texture so they can be merged into a few meshes ----
+const AW = 4096
+const AH = 4096
+let atlas = null
+let atlasOn = true
+// Modules with live-redrawn canvases (airside, plane) turn the atlas off while they build.
+export const setSignAtlas = (on) => {
+  atlasOn = on
+}
+function getAtlas() {
+  if (atlas) return atlas
+  const c = canvas(AW, AH)
+  const tex = new CanvasTexture(c)
+  tex.colorSpace = SRGBColorSpace
+  tex.anisotropy = 8
+  atlas = { c, tex, x: 0, y: 0, rowH: 0, mat: new MeshBasicMaterial({ map: tex, transparent: true, toneMapped: false }) }
+  atlas.mat.userData.atlas = true
+  return atlas
+}
+function allocate(w, h) {
+  const a = getAtlas()
+  const pad = 2
+  if (a.x + w + pad > AW) {
+    a.x = 0
+    a.y += a.rowH + pad
+    a.rowH = 0
+  }
+  if (a.y + h + pad > AH) return null
+  const r = { x: a.x, y: a.y }
+  a.x += w + pad
+  a.rowH = Math.max(a.rowH, h)
+  return r
+}
+
 // Canvas-drawn sign plane. draw(ctx, w, h) paints it; repainted once the web font is ready.
-export function canvasSign(w, h, draw, { pxPerM = 128, emissive = true, parent = null } = {}) {
-  const c = canvas(Math.round(w * pxPerM), Math.round(h * pxPerM))
+// Static signs (the default) are packed into the shared atlas; call bakeAtlasSigns(scene) at the end.
+export function canvasSign(w, h, draw, { pxPerM = 128, emissive = true, parent = null, atlas: useAtlas = true } = {}) {
+  const pw = Math.round(w * pxPerM)
+  const ph = Math.round(h * pxPerM)
+  const slot = emissive && useAtlas && atlasOn ? allocate(pw, ph) : null
+  if (slot) {
+    const a = getAtlas()
+    const paint = () => {
+      const g = a.c.getContext('2d')
+      g.save()
+      g.beginPath()
+      g.rect(slot.x, slot.y, pw, ph)
+      g.clip()
+      g.clearRect(slot.x, slot.y, pw, ph)
+      g.translate(slot.x, slot.y)
+      draw(g, pw, ph)
+      g.restore()
+      a.tex.needsUpdate = true
+    }
+    paint()
+    fontJobs.push(paint)
+    const geo = new PlaneGeometry(w, h)
+    const uv = geo.attributes.uv
+    for (let i = 0; i < uv.count; i++) {
+      const u = uv.getX(i)
+      const v = uv.getY(i)
+      uv.setXY(i, (slot.x + u * pw) / AW, 1 - (slot.y + (1 - v) * ph) / AH)
+    }
+    const mesh = new Mesh(geo, a.mat)
+    mesh.userData.repaint = paint
+    if (parent) parent.add(mesh)
+    return mesh
+  }
+  const c = canvas(pw, ph)
   const tex = new CanvasTexture(c)
   tex.colorSpace = SRGBColorSpace
   tex.anisotropy = 8
@@ -300,6 +368,31 @@ export function canvasSign(w, h, draw, { pxPerM = 128, emissive = true, parent =
   mesh.userData.tex = tex
   if (parent) parent.add(mesh)
   return mesh
+}
+
+// Merges every atlas sign in the scene into a few chunked meshes (one draw call per chunk).
+export function bakeAtlasSigns(scene) {
+  if (!atlas) return
+  scene.updateMatrixWorld(true)
+  const chunks = new Map()
+  const doomed = []
+  scene.traverse((o) => {
+    if (o.isMesh && o.material === atlas.mat) {
+      const wp = new Vector3().setFromMatrixPosition(o.matrixWorld)
+      const key = `${Math.floor(wp.x / 40)}|${Math.floor(wp.z / 40)}|${Math.floor(wp.y / 6)}`
+      if (!chunks.has(key)) chunks.set(key, [])
+      chunks.get(key).push(o.geometry.clone().applyMatrix4(o.matrixWorld))
+      doomed.push(o)
+    }
+  })
+  for (const o of doomed) o.parent.remove(o)
+  for (const geos of chunks.values()) {
+    const merged = mergeGeometries(geos)
+    if (!merged) continue
+    const m = new Mesh(merged, atlas.mat)
+    m.matrixAutoUpdate = false
+    scene.add(m)
+  }
 }
 
 // A dark airport sign with a lit text, optional arrow glyph ('<' '>' '^').

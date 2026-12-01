@@ -1,16 +1,21 @@
 import {
   BoxGeometry,
+  BufferAttribute,
+  BufferGeometry,
   CanvasTexture,
   CatmullRomCurve3,
   Color,
   CylinderGeometry,
   Group,
+  InstancedMesh,
+  Matrix4,
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
   OctahedronGeometry,
   PlaneGeometry,
   PointLight,
+  Quaternion,
   RepeatWrapping,
   SphereGeometry,
   SRGBColorSpace,
@@ -23,7 +28,7 @@ import { mulberry32 } from '../textures.js'
 import { addEmitter, playSfx } from '../audio.js'
 import { T, GAME } from './layout.js'
 import { ball, bins, box, canvasSign, col, colBox, cyl, mat, plane, placeSign, roundRect, slab, textSign, tiledMat, SIGN_FONT } from './kit.js'
-import { makeBoardSign, wallPoster, xmasTree, wreath } from './checkin.js'
+import { AIRLINES, makeBoardSign, xmasTree, wreath } from './checkin.js'
 
 // PHASE 2: the airside concourse beyond security. Floor at y = T.UP, running north (-Z) from the
 // security back wall (z = -66.5) to z = -266. Corridor -> plaza (restaurants, tables, trees) ->
@@ -61,6 +66,183 @@ const ceil = (m, x, y, z, w, d) => {
   p.position.set(x, y, z)
   bins.flat.add(p)
 }
+
+// ---- perf helpers: sign atlas, instanced board faces, vertex-colour merge ------------------------------------
+let signQueue = []
+let boardFaces = []
+let jetStatic = null
+const S = (sign, x, y, z, yaw) => signQueue.push({ sign, x, y, z, yaw })
+function poster(x, y, z, yaw, idx, w, h) {
+  const a = AIRLINES[idx % AIRLINES.length]
+  const grads = [['#12254e', '#6aa6d8'], ['#2d3560', '#f08a4b'], ['#3a2f6e', '#e9805a'], ['#14705f', '#0a1226'], ['#2a4a7a', '#c9d8ea']]
+  const gc = grads[idx % grads.length]
+  const sg = canvasSign(w, h, (g, cw, ch) => {
+    const gr = g.createLinearGradient(0, 0, 0, ch)
+    gr.addColorStop(0, gc[0])
+    gr.addColorStop(1, gc[1])
+    g.fillStyle = gr
+    g.fillRect(0, 0, cw, ch)
+    g.fillStyle = a.c1
+    g.fillRect(0, 0, cw, ch * 0.2)
+    g.fillStyle = '#fff'
+    g.textAlign = 'center'
+    g.textBaseline = 'middle'
+    g.font = `700 ${ch * 0.075}px ${SIGN_FONT}`
+    g.fillText(a.short, cw / 2, ch * 0.08)
+    g.font = `500 ${ch * 0.04}px ${SIGN_FONT}`
+    g.fillText(a.line, cw / 2, ch * 0.15)
+    g.fillStyle = 'rgba(20,16,30,0.7)'
+    g.beginPath()
+    g.moveTo(0, ch)
+    g.quadraticCurveTo(cw * 0.3, ch * 0.55, cw * 0.55, ch)
+    g.fill()
+  }, { pxPerM: 70 })
+  box(w + 0.16, h + 0.16, 0.06, 'woodDark', x - Math.sin(yaw) * 0.02, y, z - Math.cos(yaw) * 0.02, { yaw })
+  S(sg, x + Math.sin(yaw) * 0.05, y, z + Math.cos(yaw) * 0.05, yaw)
+}
+function tile(w, d, x, y, z, color, bin = bins.flat) {
+  const g = new PlaneGeometry(w, d)
+  const uv = g.attributes.uv
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * (w / 3), uv.getY(i) * (d / 3))
+  g.rotateX(-Math.PI / 2)
+  const c = new Color(color).multiplyScalar(2.4)
+  const arr = new Float32Array(g.attributes.position.count * 3)
+  for (let i = 0; i < arr.length; i += 3) {
+    arr[i] = c.r
+    arr[i + 1] = c.g
+    arr[i + 2] = c.b
+  }
+  g.setAttribute('color', new BufferAttribute(arr, 3))
+  if (!tile.mat) tile.mat = new MeshStandardMaterial({ map: mat('carpet').map, vertexColors: true, roughness: 0.95 })
+  const m = new Mesh(g, tile.mat)
+  m.position.set(x, y, z)
+  bin.add(m)
+}
+function flushSigns(scene) {
+  if (!signQueue.length) return
+  const items = signQueue.map((q) => ({ q, c: q.sign.userData.canvas })).sort((a, b) => b.c.height - a.c.height)
+  const sc = 0.7
+  const PAD = 3
+  const AW = 4096
+  const tryPack = (AH) => {
+    let x = 0
+    let y = 0
+    let rowH = 0
+    for (const it of items) {
+      const w = Math.ceil(it.c.width * sc) + PAD
+      const h = Math.ceil(it.c.height * sc) + PAD
+      if (x + w > AW) {
+        x = 0
+        y += rowH
+        rowH = 0
+      }
+      if (y + h > AH) return false
+      it.px = x
+      it.py = y
+      x += w
+      rowH = Math.max(rowH, h)
+    }
+    return true
+  }
+  let AH = 2048
+  if (!tryPack(AH)) {
+    AH = 4096
+    tryPack(AH)
+  }
+  const atlas = document.createElement('canvas')
+  atlas.width = AW
+  atlas.height = AH
+  const g = atlas.getContext('2d')
+  const tex = new CanvasTexture(atlas)
+  tex.colorSpace = SRGBColorSpace
+  tex.anisotropy = 8
+  const blit = () => {
+    g.clearRect(0, 0, AW, AH)
+    for (const it of items) g.drawImage(it.c, it.px, it.py, it.c.width * sc, it.c.height * sc)
+    tex.needsUpdate = true
+  }
+  blit()
+  if (document.fonts?.load) document.fonts.load('600 64px Fredoka').then(() => setTimeout(blit, 80)).catch(() => {})
+  const pos = []
+  const uvs = []
+  const idx = []
+  items.forEach((it, i) => {
+    const { q, c } = it
+    const w = q.sign.geometry.parameters.width
+    const h = q.sign.geometry.parameters.height
+    const cs = Math.cos(q.yaw)
+    const sn = Math.sin(q.yaw)
+    const u0 = it.px / AW
+    const u1 = (it.px + c.width * sc) / AW
+    const vT = 1 - it.py / AH
+    const vB = 1 - (it.py + c.height * sc) / AH
+    for (const [lx, ly, u, v] of [[-w / 2, h / 2, u0, vT], [w / 2, h / 2, u1, vT], [-w / 2, -h / 2, u0, vB], [w / 2, -h / 2, u1, vB]]) {
+      pos.push(q.x + lx * cs, q.y + ly, q.z - lx * sn)
+      uvs.push(u, v)
+    }
+    idx.push(i * 4, i * 4 + 2, i * 4 + 1, i * 4 + 1, i * 4 + 2, i * 4 + 3)
+  })
+  const geo = new BufferGeometry()
+  geo.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3))
+  geo.setAttribute('uv', new BufferAttribute(new Float32Array(uvs), 2))
+  geo.setIndex(idx)
+  geo.computeBoundingSphere()
+  scene.add(new Mesh(geo, new MeshBasicMaterial({ map: tex, transparent: true, toneMapped: false })))
+  signQueue = []
+}
+function flushBoards(scene, board) {
+  if (!boardFaces.length) return
+  const im = new InstancedMesh(new PlaneGeometry(3.6, 2.0), board.material, boardFaces.length)
+  const m4 = new Matrix4()
+  const q = new Quaternion()
+  const up = new Vector3(0, 1, 0)
+  boardFaces.forEach((f, i) => {
+    q.setFromAxisAngle(up, f.yaw)
+    m4.compose(new Vector3(f.x, f.y, f.z), q, new Vector3(1, 1, 1))
+    im.setMatrixAt(i, m4)
+  })
+  im.frustumCulled = false
+  scene.add(im)
+  boardFaces = []
+}
+// Converts plain coloured meshes added to the kit bins since `start` to a few shared vertex-colour materials.
+function vcConvert(startCast, startFlat) {
+  const mats = new Map()
+  const geos = new Map()
+  for (const [bin, start] of [[bins.cast, startCast], [bins.flat, startFlat]]) {
+    for (const o of bin.children.slice(start)) {
+      if (!o.isMesh || Array.isArray(o.material)) continue
+      const m = o.material
+      if (m.map || m.transparent || m.isMeshPhysicalMaterial || m.vertexColors) continue
+      const basic = m.isMeshBasicMaterial
+      if (!basic && !m.isMeshStandardMaterial) continue
+      const mk = `${basic ? 'b' : 's'}|${Math.round((m.roughness ?? 0) * 8)}|${Math.round((m.metalness ?? 0) * 4)}|${m.side}|${m.flatShading}`
+      let vm = mats.get(mk)
+      if (!vm) {
+        vm = basic
+          ? new MeshBasicMaterial({ vertexColors: true, side: m.side })
+          : new MeshStandardMaterial({ vertexColors: true, roughness: Math.round(m.roughness * 8) / 8, metalness: Math.round(m.metalness * 4) / 4, side: m.side, flatShading: m.flatShading })
+        mats.set(mk, vm)
+      }
+      const gk = `${o.geometry.uuid}|${m.color.r.toFixed(3)},${m.color.g.toFixed(3)},${m.color.b.toFixed(3)}`
+      let ng = geos.get(gk)
+      if (!ng) {
+        ng = o.geometry.clone()
+        const arr = new Float32Array(ng.attributes.position.count * 3)
+        for (let i = 0; i < arr.length; i += 3) {
+          arr[i] = m.color.r
+          arr[i + 1] = m.color.g
+          arr[i + 2] = m.color.b
+        }
+        ng.setAttribute('color', new BufferAttribute(arr, 3))
+        geos.set(gk, ng)
+      }
+      o.geometry = ng
+      o.material = vm
+    }
+  }
+}
+
 
 // ---- furniture -----------------------------------------------------------------------------------
 function chair(x, z, yaw, m = ORANGE()) {
@@ -187,7 +369,7 @@ function counter(x, z, len, depth, alongZ, m = 'oak') {
 // ---- signage + decoration -----------------------------------------------------------------------------
 function hangSign(scene, text, w, x, y, z, yaw, opts = {}) {
   const s = textSign(text, w, opts.h || 0.9, { size: 0.52, ...opts })
-  placeSign(s, x, y, z, yaw, scene)
+  S(s, x, y, z, yaw)
   if (yaw !== 0 && Math.abs(yaw) !== Math.PI) {
     box(0.04, RY - y - 0.3, 0.04, 'steel', x, (RY + y) / 2, z - w * 0.35)
     box(0.04, RY - y - 0.3, 0.04, 'steel', x, (RY + y) / 2, z + w * 0.35)
@@ -218,7 +400,7 @@ function candyArch(scene, x, z, yaw = 0) {
   const m = new Mesh(new TubeGeometry(new CatmullRomCurve3(pts), 40, 0.24, 10, false), new MeshStandardMaterial({ map: tex, roughness: 0.35 }))
   m.position.set(x, Y, z)
   m.rotation.y = yaw
-  scene.add(m)
+  bins.flat.add(m)
 }
 function garland(a, b, sag = 0.6) {
   const mid = new Vector3().addVectors(a, b).multiplyScalar(0.5)
@@ -282,7 +464,7 @@ function adSign(w, h) {
   return s
 }
 function screenOn(scene, ad, x, y, z, yaw, w = 1.8, h = 1.0) {
-  box(w + 0.1, h + 0.1, 0.08, 'black', x, y, z, { parent: scene })
+  box(w + 0.1, h + 0.1, 0.08, 'black', x, y, z)
   const m = new Mesh(ad.geometry, ad.material)
   m.scale.set(w / ad.geometry.parameters.width, h / ad.geometry.parameters.height, 1)
   m.position.set(x + Math.sin(yaw) * 0.05, y, z + Math.cos(yaw) * 0.05)
@@ -290,21 +472,106 @@ function screenOn(scene, ad, x, y, z, yaw, w = 1.8, h = 1.0) {
   scene.add(m)
 }
 function boardOn(scene, board, x, y, z, yaw, hang = true) {
-  box(3.8, 2.2, 0.18, 'black', x, y, z, { parent: scene })
-  for (const s of [1, -1]) {
-    const m = new Mesh(board.geometry, board.material)
-    m.position.set(x + Math.sin(yaw) * 0.1 * s, y, z + Math.cos(yaw) * 0.1 * s)
-    m.rotation.y = yaw + (s < 0 ? Math.PI : 0)
-    scene.add(m)
-  }
+  box(3.8, 2.2, 0.18, 'black', x, y, z)
+  boardFaces.push({ x: x + Math.sin(yaw) * 0.1, y, z: z + Math.cos(yaw) * 0.1, yaw })
+  boardFaces.push({ x: x - Math.sin(yaw) * 0.1, y, z: z - Math.cos(yaw) * 0.1, yaw: yaw + Math.PI })
   if (hang) {
-    box(0.06, RY - y - 1.1, 0.06, 'steel', x - 1.5, (RY + y + 1.1) / 2, z, { parent: scene })
-    box(0.06, RY - y - 1.1, 0.06, 'steel', x + 1.5, (RY + y + 1.1) / 2, z, { parent: scene })
+    box(0.06, RY - y - 1.1, 0.06, 'steel', x - 1.5, (RY + y + 1.1) / 2, z)
+    box(0.06, RY - y - 1.1, 0.06, 'steel', x + 1.5, (RY + y + 1.1) / 2, z)
   }
+}
+
+// ---- phase 3 furniture ------------------------------------------------------------------------------------
+function armchair(x, z, yaw, m) {
+  m = m || lm('#5a2e1a', { roughness: 0.55 })
+  const c = Math.cos(yaw)
+  const s = Math.sin(yaw)
+  const at = (ox, oz) => [x + ox * c + oz * s, z - ox * s + oz * c]
+  box(0.85, 0.35, 0.85, m, x, Y + 0.35, z, { yaw })
+  box(0.5, 0.12, 0.5, lm('#6e3a22', { roughness: 0.5 }), x, Y + 0.58, z, { yaw })
+  const [bx, bz] = at(0, -0.38)
+  box(0.85, 0.7, 0.18, m, bx, Y + 0.75, bz, { yaw })
+  for (const sd of [-1, 1]) {
+    const [ax, az] = at(sd * 0.4, 0)
+    box(0.14, 0.28, 0.85, m, ax, Y + 0.58, az, { yaw })
+  }
+  box(0.7, 0.12, 0.7, 'woodDark', x, Y + 0.08, z, { yaw })
+  col(0.45, 0.5, 0.45, x, Y + 0.5, z, yaw)
+}
+function sofa(x, z, yaw, len, m) {
+  const c = Math.cos(yaw)
+  const s = Math.sin(yaw)
+  const at = (ox, oz) => [x + ox * c + oz * s, z - ox * s + oz * c]
+  box(len, 0.4, 0.95, m, x, Y + 0.3, z, { yaw })
+  const [bx, bz] = at(0, -0.42)
+  box(len, 0.65, 0.18, m, bx, Y + 0.8, bz, { yaw })
+  for (const sd of [-1, 1]) {
+    const [ax, az] = at(sd * (len / 2 - 0.1), 0)
+    box(0.2, 0.3, 0.95, m, ax, Y + 0.6, az, { yaw })
+  }
+  col(len / 2, 0.45, 0.5, x, Y + 0.45, z, yaw)
+}
+function redChair(x, z, yaw) {
+  chair(x, z, yaw, lm('#c4202b', { roughness: 0.45 }))
+}
+
+// ---- travelator (moving walkway) -------------------------------------------------------------------------------
+function travelator(scene, x, dir, z0, z1, ctx) {
+  const len = z1 - z0
+  const pitch = 0.4
+  const n = Math.round(len / pitch)
+  const slatGeo = new BoxGeometry(2.2, 0.05, 0.36)
+  const slatMat = lm('#2c2f36', { roughness: 0.5, metalness: 0.6 })
+  const im = new InstancedMesh(slatGeo, slatMat, n)
+  im.frustumCulled = false
+  scene.add(im)
+  const rib = new InstancedMesh(new BoxGeometry(2.2, 0.012, 0.05), lm('#8a919b', { roughness: 0.4, metalness: 0.8 }), n)
+  rib.frustumCulled = false
+  scene.add(rib)
+  box(2.4, 0.04, len, 'black', x, Y + 0.02, (z0 + z1) / 2) // pit under the slats
+  for (const sd of [-1, 1]) {
+    const sx = x + sd * 1.35
+    box(0.32, 0.4, len, 'steelLight', sx, Y + 0.2, (z0 + z1) / 2, { cast: true })
+    box(0.06, 0.85, len, 'glassTint', sx, Y + 0.85, (z0 + z1) / 2)
+    box(0.18, 0.09, len, 'rubber', sx, Y + 1.3, (z0 + z1) / 2)
+    colBox(sx - 0.17, Y, z0, sx + 0.17, Y + 2.2, z1)
+    for (const ez of [z0, z1]) {
+      box(0.42, 1.2, 0.7, 'steelLight', sx, Y + 0.6, ez + (ez === z0 ? 0.35 : -0.35), { cast: true })
+      box(0.3, 0.05, 0.55, 'cyan', sx, Y + 1.22, ez + (ez === z0 ? 0.35 : -0.35))
+    }
+  }
+  for (const ez of [z0 + 0.25, z1 - 0.25]) box(2.4, 0.06, 0.5, 'steelLight', x, Y + 0.05, ez)
+  addEmitter('escalator', { x, y: Y + 0.5, z: (z0 + z1) / 2 })
+  const m4 = new Matrix4()
+  const v = new Vector3()
+  const q = new Quaternion()
+  const one = new Vector3(1, 1, 1)
+  const belt = { x, dir, z0, z1 }
+  belt.update = (t) => {
+    const off = (((t * 1.4 * dir) % pitch) + pitch) % pitch
+    for (let i = 0; i < n; i++) {
+      const s = (i * pitch + off) % len
+      v.set(x, Y + 0.055, z0 + s)
+      m4.compose(v, q, one)
+      im.setMatrixAt(i, m4)
+      v.y += 0.03
+      m4.compose(v, q, one)
+      rib.setMatrixAt(i, m4)
+    }
+    im.instanceMatrix.needsUpdate = true
+    rib.instanceMatrix.needsUpdate = true
+  }
+  belt.update(0)
+  return belt
 }
 
 // ======================================================================================================
 export function buildAirside(scene, ctx) {
+  const startCast = bins.cast.children.length
+  const startFlat = bins.flat.children.length
+  signQueue = []
+  boardFaces = []
+  jetStatic = new Group()
   const r = mulberry32(8080)
   const updaters = []
   const pointLights = []
@@ -323,8 +590,8 @@ export function buildAirside(scene, ctx) {
     plane(b - a, za - zb, tiledMat('floor', b - a, za - zb, 3), (a + b) / 2, Y + 0.012, (za + zb) / 2)
   }
   // blue-grey carpet near the entry and at the gates
-  plane(16, 18, tiledMat('carpetBlue', 16, 18, 2), 0, Y + 0.02, -75)
-  plane(80, 52, tiledMat('carpetBlue', 80, 52, 2), 0, Y + 0.02, -240)
+  tile(16, 18, 0, Y + 0.02, -75, '#41578f')
+  tile(80, 52, 0, Y + 0.02, -240, '#41578f')
   // compass medallion
   const med = canvasSign(10, 10, (g, w, h) => {
     g.translate(w / 2, h / 2)
@@ -389,10 +656,10 @@ export function buildAirside(scene, ctx) {
 
   // ---- corridor dressing --------------------------------------------------------------------------
   hangSign(scene, 'Gates 1 to 7, Shops and Restaurants', 8, 0, Y + 5.6, -69, Math.PI, { arrow: '^', h: 1.0 })
-  wallPoster(scene, -7.7, Y + 3.2, -73, Math.PI / 2, 1, 3, 3.6)
-  wallPoster(scene, 7.7, Y + 3.2, -73, -Math.PI / 2, 2, 3, 3.6)
-  wallPoster(scene, -7.7, Y + 3.2, -80, Math.PI / 2, 3, 3, 3.6)
-  wallPoster(scene, 7.7, Y + 3.2, -80, -Math.PI / 2, 0, 3, 3.6)
+  poster(-7.7, Y + 3.2, -73, Math.PI / 2, 1, 3, 3.6)
+  poster(7.7, Y + 3.2, -73, -Math.PI / 2, 2, 3, 3.6)
+  poster(-7.7, Y + 3.2, -80, Math.PI / 2, 3, 3, 3.6)
+  poster(7.7, Y + 3.2, -80, -Math.PI / 2, 0, 3, 3.6)
   for (const s of [-1, 1]) planter(s * 6, -71)
   candyArch(scene, 0, -83.5, 0)
   hangSign(scene, 'Gates 1 to 7', 4, 0, Y + 5.4, -83.5, 0, { arrow: '^' })
@@ -441,9 +708,7 @@ export function buildAirside(scene, ctx) {
     const xc = X(depth / 2)
     const yawFront = s < 0 ? Math.PI / 2 : -Math.PI / 2
     const rr = mulberry32(id.length * 977 + (z0 | 0))
-    const accentMat = tiledMat('carpet', depth, -len, 2)
-    accentMat.color.set(accent)
-    plane(depth, -len, accentMat, xc, Y + 0.025, zc)
+    tile(depth, -len, xc, Y + 0.025, zc, accent)
     wall(X(0), z0, X(depth), z0 + 0.3, 8, 'wall')
     wall(X(0), z1 - 0.3, X(depth), z1, 8, 'wall')
     // fascia + drop ceiling + lights
@@ -452,7 +717,7 @@ export function buildAirside(scene, ctx) {
     slab('white', Math.min(X(0), X(depth)), Y + 4.4, z0, Math.max(X(0), X(depth)), Y + 4.5, z1)
     for (let u = 2; u < depth; u += 4) for (let v = z0 + 2.5; v < z1; v += 5) cyl(0.25, 0.04, 'light', X(u), Y + 4.37, v, { seg: 10 })
     const sg = textSign(sign || name, Math.min(len - 2, 9), 1.3, { size: 0.56, bg: '#14161b', fg: o.signFg || '#f8e7bf', border: o.signBorder || '#c9a063' })
-    placeSign(sg, X(-0.22), Y + 5.6, zc, yawFront, scene)
+    S(sg, X(-0.22), Y + 5.6, zc, yawFront)
     // contents ---------------------------------------------------------------------------------
     const wallKind = { books: 'books', tech: 'tech', duty: 'duty', toys: 'toy', beauty: 'beauty', pharm: 'pharm', fashion: 'cloth' }[kind]
     const cx = X(depth - 3.2) // counter position
@@ -488,8 +753,8 @@ export function buildAirside(scene, ctx) {
           col(0.8, 1, 0.8, X(13), Y + 1, zc)
         }
         if (kind === 'pharm') {
-          box(0.1, 1.2, 1.2, 'green', X(0.3), Y + 3.7, zc + 0, { parent: scene })
-          box(1.2, 0.3, 0.1, 'green_led', X(0.3), Y + 3.7, zc, { parent: scene })
+          box(0.1, 1.2, 1.2, 'green', X(0.3), Y + 3.7, zc + 0)
+          box(1.2, 0.3, 0.1, 'green_led', X(0.3), Y + 3.7, zc)
         }
       }
     }
@@ -615,7 +880,7 @@ export function buildAirside(scene, ctx) {
         g.fillStyle = '#d9d9d9'
         ;['Fresh daily', 'Seasonal special', 'Ask our team'].forEach((t, i) => g.fillText(t, w / 2, h * (0.5 + i * 0.16)))
       }, { pxPerM: 110 })
-      placeSign(sg, X(9.25), Y + 3.3, zc - 4 + k * 4, u.yawFront, scene)
+      S(sg, X(9.25), Y + 3.3, zc - 4 + k * 4, u.yawFront)
     }
     // appliances / props per kind
     if (name === 'cafe') {
@@ -680,7 +945,7 @@ export function buildAirside(scene, ctx) {
     pane.position.y = 1.8
     const frame = new Mesh(new BoxGeometry(0.14, 3.7, 0.12), mat('steelLight'))
     frame.position.set(0, 1.85, 1.9)
-    door.add(pane, frame)
+    door.add(pane)
     scene.add(door)
     let doorCol = addFixed(RAPIER.ColliderDesc.cuboid(0.3, 2, 2), { x: gx, y: wy + 2, z: g.z })
     const bx0 = Math.min(gx, gx + s * 18)
@@ -710,7 +975,7 @@ export function buildAirside(scene, ctx) {
     box(0.3, 0.3, 0.45, 'screen', dxp, Y + 1.3, g.z - 5)
     hangSign(scene, `Gate ${g.n}`, 2.6, dxp - s * 0.3, Y + 4.6, g.z - 6, s < 0 ? Math.PI / 2 : -Math.PI / 2, { size: 0.7, bg: '#d4a017', fg: '#14151a', h: 1.1 })
     boardOn(scene, board, s * (HALF - 20), Y + 5.2, g.z - 7, s < 0 ? Math.PI / 2 : -Math.PI / 2)
-    ctx.npcs.push({ type: 'staff', x: dxp + s * 1.2, z: g.z - 6, yaw: s < 0 ? -Math.PI / 2 : Math.PI / 2, uniform: 'navy', hat: true, role: 'gate', line: g.n === 1 ? 'Gate 1: boarding for the North Pole will begin soon.' : `Gate ${g.n}: no flight boarding yet.` })
+    if (g.jet || g.n === 1) ctx.npcs.push({ type: 'staff', x: dxp + s * 1.2, z: g.z - 6, yaw: s < 0 ? -Math.PI / 2 : Math.PI / 2, uniform: 'navy', hat: true, role: 'gate', line: g.n === 1 ? 'Gate 1: boarding for the North Pole will begin soon.' : `Gate ${g.n}: no flight boarding yet.` })
     ctx.interactables.push({ id: `gate-${g.n}`, kind: 'gate', gate: g.n, x: dxp - s * 1.2, y: Y + 1.3, z: g.z - 6, radius: 3.0, verb: 'Check gate', object: `Gate ${g.n}` })
     // seating rows facing the glass, between gates
     for (const rowX of [s * (HALF - 5), s * (HALF - 8)]) {
@@ -730,21 +995,6 @@ export function buildAirside(scene, ctx) {
 
   // ---- gate-zone amenities: kids play, quiet room, toilets, water, bins --------------------------------------------------
   {
-    // kids play area (soft play) east of centre
-    const px = 12
-    const pz = -236
-    box(10, 0.3, 10, lm('#59b36a'), px, Y + 0.15, pz)
-    box(10.4, 0.5, 0.2, 'yellow', px, Y + 0.45, pz - 5.1, { col: true })
-    box(10.4, 0.5, 0.2, 'yellow', px, Y + 0.45, pz + 5.1, { col: true })
-    box(0.2, 0.5, 10.4, 'yellow', px - 5.1, Y + 0.45, pz, { col: true })
-    box(0.2, 0.5, 10.4, 'yellow', px + 5.1, Y + 0.45, pz, { col: true })
-    for (let i = 0; i < 7; i++) {
-      const bm = PAL[i % PAL.length]
-      box(1.2, 1 + (i % 3) * 0.5, 1.2, bm, px - 3.5 + (i % 4) * 2.2, Y + 0.3 + (1 + (i % 3) * 0.5) / 2, pz - 2.5 + Math.floor(i / 4) * 3.5, { col: true, yaw: i })
-    }
-    box(2, 0.1, 3.6, 'red', px + 3, Y + 1.6, pz + 3, { rx: 0.5 }) // slide
-    box(1.4, 1.4, 1.4, 'blue', px + 3, Y + 1.0, pz + 1.0, { col: true })
-    hangSign(scene, 'Kids play area', 4, px, Y + 4.4, pz - 5, Math.PI, { bg: '#2f9e5a' })
     // quiet room (north-west) and toilets (north-east)
     const rooms = [{ id: 'quiet', name: 'Quiet room', x: -15, m: lm('#7a8fa8') }, { id: 'wc', name: 'Toilets', x: 15, m: lm('#8aa8a0') }]
     for (const rm of rooms) {
@@ -760,7 +1010,7 @@ export function buildAirside(scene, ctx) {
       plane(10, 10, rm.m, rm.x, Y + 0.03, (zb + zf) / 2)
       for (let k = 0; k < 3; k++) box(0.08, 0.04, 9.2, 'light', x0 + 2 + k * 3, Y + 4.36, (zb + zf) / 2)
       const sg = textSign(rm.name, 3.0, 0.8, { size: 0.6 })
-      placeSign(sg, rm.x, Y + 4.0, zf + 0.05, 0, scene)
+      S(sg, rm.x, Y + 4.0, zf + 0.05, 0)
     }
     // quiet room: benches + plant + dim candles
     box(0.8, 0.45, 6, 'woodDark', -15, Y + 0.25, Z1 + 3, { col: true })
@@ -781,9 +1031,256 @@ export function buildAirside(scene, ctx) {
     ctx.zones.push({ id: 'quiet', name: 'Quiet room', x0: -20, z0: Z1, x1: -10, z1: Z1 + 10, zone: 'airside' })
     ctx.zones.push({ id: 'wc', name: 'Toilets', x0: 10, z0: Z1, x1: 20, z1: Z1 + 10, zone: 'airside' })
     for (const [x, z] of [[-6, -216], [6, -216], [-30, -246], [30, -246]]) bin(x, z)
-    for (const [x, z] of [[-6, -222], [-6, -246]]) planter(x, z)
     xmasTree(0, -232, 6.6)
   }
+
+  // ================= PHASE 3: travelators, lounges, direction signs =================================================
+  const belts = [travelator(scene, -8, -1, -178, -138, ctx), travelator(scene, 8, 1, -178, -138, ctx)]
+  for (const b of belts) {
+    const sg = textSign(b.dir < 0 ? 'Travelator  ↑' : 'Travelator  ↓', 3.4, 0.6, { size: 0.6, bg: '#0e3a5a' })
+    S(sg, b.x, Y + 3.6, b.dir < 0 ? -136.8 : -179.2, b.dir < 0 ? 0 : Math.PI)
+    S(textSign(b.dir < 0 ? 'Travelator  ↑' : 'Travelator  ↓', 3.4, 0.6, { size: 0.6, bg: '#0e3a5a' }), b.x, Y + 3.6, b.dir < 0 ? -136.7 : -179.3, b.dir < 0 ? Math.PI : 0)
+    box(0.05, RY - Y - 3.9, 0.05, 'steel', b.x - 1.3, (RY + Y + 3.9) / 2, b.dir < 0 ? -136.8 : -179.2)
+    box(0.05, RY - Y - 3.9, 0.05, 'steel', b.x + 1.3, (RY + Y + 3.9) / 2, b.dir < 0 ? -136.8 : -179.2)
+  }
+  ctx.zones.push({ id: 'travelators', name: 'Travelators', x0: -9.5, z0: -178, x1: 9.5, z1: -138, zone: 'airside' })
+
+  const lDoors = []
+  const LF = 8
+  const arcadeScreens = []
+  function lounge(o) {
+    const { id, name, side: s, z0, z1, depth = 14, accent, floor, sign, signFg, signBorder, signW = 9 } = o
+    const zc = (z0 + z1) / 2
+    const len = z1 - z0
+    const X = (u) => s * (LF + u)
+    const yawFront = s < 0 ? Math.PI / 2 : -Math.PI / 2
+    const rr = mulberry32(id.length * 313 + (z0 | 0))
+    tile(depth, -len, X(depth / 2), Y + 0.025, zc, floor)
+    wall(X(0), z0, X(depth), z0 + 0.3, 8, 'wall')
+    wall(X(0), z1 - 0.3, X(depth), z1, 8, 'wall')
+    wall(X(depth - 0.3), z0, X(depth), z1, 8, 'wallWarm')
+    for (const [a, b] of [[z0, zc - 2], [zc + 2, z1]]) {
+      box(0.1, 4.0, b - a, 'glassTint', X(0), Y + 2.2, (a + b) / 2)
+      box(0.12, 0.4, b - a, 'steel', X(0), Y + 0.2, (a + b) / 2)
+      colBox(Math.min(X(-0.1), X(0.1)), Y, a, Math.max(X(-0.1), X(0.1)), Y + 4.4, b)
+    }
+    box(0.5, RY - (Y + 4.4), len, lm(accent, { roughness: 0.45 }), X(0), (Y + 4.4 + RY) / 2, zc, { cast: true, col: true })
+    slab('white', Math.min(X(0), X(depth)), Y + 4.4, z0, Math.max(X(0), X(depth)), Y + 4.5, z1)
+    for (let u = 2; u < depth; u += 4) for (let v = z0 + 2.5; v < z1; v += 5) cyl(0.25, 0.04, 'light', X(u), Y + 4.37, v, { seg: 10 })
+    S(textSign(sign || name, signW, 1.3, { size: 0.56, bg: o.signBg || '#14161b', fg: signFg || '#fff', border: signBorder || null }), X(-0.3), Y + 5.9, zc, yawFront)
+    // sliding glass door
+    const dg = new Group()
+    dg.position.set(X(0.15), Y, zc)
+    const pm = mat('glassTint')
+    const pl = new Mesh(new BoxGeometry(0.08, 3.9, 2), pm)
+    const pr = new Mesh(new BoxGeometry(0.08, 3.9, 2), pm)
+    pl.position.set(0, 1.95, -1)
+    pr.position.set(0, 1.95, 1)
+    dg.add(pl, pr)
+    scene.add(dg)
+    lDoors.push({ pl, pr, x: X(0), z: zc, open: 0, was: false })
+    addEmitter('doors', { x: X(0), y: Y + 2, z: zc })
+    ctx.zones.push({ id: `zone-${id}`, name, x0: Math.min(X(0), X(depth)), z0, x1: Math.max(X(0), X(depth)), z1, zone: 'airside' })
+    return { X, zc, yawFront, rr, s, depth, len, z0, z1 }
+  }
+  const sub = (txt, w, x, y, z, yaw) => hangSign(scene, txt, w, x, y, z, yaw, { size: 0.6, h: 0.7, bg: '#1b1710', fg: '#e8c46a', border: '#a9822e' })
+
+  // ---- First Class Lounge (west) ----------------------------------------------------------------------------------
+  {
+    const L = lounge({ id: 'lounge-first', name: 'First Class Lounge', side: -1, z0: -234, z1: -214, accent: '#14110d', floor: '#7a5a34', signFg: '#f0cf72', signBorder: '#d4a73a', signBg: '#0d0c0a' })
+    const { X, zc, yawFront, rr } = L
+    // dining: buffet + tables
+    counter(X(3.6), zc - 6.5, 6.5, 1.0, true, 'woodDark')
+    box(0.5, 0.12, 6.0, 'steelLight', X(3.4), Y + 1.14, zc - 6.5)
+    for (let k = 0; k < 6; k++) {
+      box(0.5, 0.1, 0.8, 'steelLight', X(3.4), Y + 1.2, zc - 9 + k * 0.95)
+      ball(0.16, pick(rr, [lm('#d99a4a'), lm('#7a4a2a'), lm('#b8d86a'), lm('#e8d080')]), X(3.4), Y + 1.3, zc - 9 + k * 0.95, { seg: 8, sy: 0.6 })
+    }
+    for (const [u, v] of [[8, -8], [12, -8], [8, -4], [12, -4]]) woodTable(X(u), zc + v, ctx, 4)
+    S(textSign('Dining', 2.6, 0.7, { size: 0.6, bg: '#1b1710', fg: '#e8c46a', border: '#a9822e' }), X(6.5), Y + 3.7, zc - 10, yawFront)
+    sub('Dining', 2.6, X(3), Y + 3.7, zc - 6.5, yawFront)
+    // library
+    shelf(X(13.2), zc - 1.8, 5.5, 0.5, true, 'books', rr, [-L.s], 3.2, 7)
+    for (const [u, v] of [[9.5, -3.2], [9.5, 0.4]]) armchair(X(u), zc + v, yawFront + Math.PI)
+    box(0.7, 0.5, 0.7, 'woodDark', X(10.4), Y + 0.25, zc - 1.4, { col: true })
+    sub('Library', 2.6, X(10.5), Y + 3.7, zc - 1.6, yawFront)
+    // garden terrace (back right)
+    box(0.12, 2.6, 8.4, 'glassTint', X(5.6), Y + 1.4, zc + 5.9)
+    colBox(Math.min(X(5.5), X(5.7)), Y, zc + 1.7, Math.max(X(5.5), X(5.7)), Y + 2.6, zc + 10)
+    for (const [u, v] of [[13, 4], [13, 7.2], [8, 9.2]]) planter(X(u), zc + v)
+    cyl(0.75, 0.45, 'charcoal', X(9), Y + 0.23, zc + 6.5, { seg: 14, col: true })
+    cyl(0.55, 0.05, glowM('#ff7a2a', 1.6), X(9), Y + 0.47, zc + 6.5, { seg: 12 })
+    for (const sd of [-1.7, 1.7]) {
+      box(0.7, 0.3, 1.8, lm('#c9b79a'), X(9 + sd), Y + 0.3, zc + 6.5 - 0.0, { col: true })
+    }
+    sub('Garden terrace', 4.0, X(9.5), Y + 3.7, zc + 6.5, yawFront)
+    // reception
+    counter(X(2.4), zc + 8.4, 3.2, 0.8, false, 'woodDark')
+    armchair(X(5), zc + 8.4, yawFront)
+    ctx.npcs.push({ type: 'staff', x: X(3.4), z: zc + 8.4, yaw: yawFront, uniform: 'navy', hat: false, role: 'shop', line: 'Welcome to the First Class Lounge. A day pass is 300 coins.' })
+    ctx.npcs.push({ type: 'staff', x: X(5), z: zc - 6.5, yaw: yawFront, uniform: 'white', hat: true, role: 'food', line: 'Please help yourself to the buffet.' })
+    ctx.npcs.push({ type: 'staff', x: X(11), z: zc + 8.6, yaw: yawFront, uniform: 'navy', hat: false, role: 'food', line: 'Sparkling juice on the terrace?' })
+    ctx.shops.push({ id: 'lounge-first', name: 'First Class Lounge', kind: 'service', x: X(2.4), y: Y, z: zc + 8.4, items: [{ id: 'lounge-pass', name: 'Day pass', price: 300, desc: 'Dining, library and terrace' }, { id: 'buffet', name: 'Buffet plate', price: 80, desc: 'Hot and cold dishes' }, { id: 'juice', name: 'Sparkling juice', price: 60, desc: 'Champagne-free' }, { id: 'loan', name: 'Library book loan', price: 0, desc: 'Borrow a book' }] })
+    ctx.interactables.push({ id: 'shop-lounge-first', kind: 'shop', shopId: 'lounge-first', x: X(1.0), y: Y + 1.3, z: zc + 8.4, radius: 2.6, verb: 'Browse', object: 'First Class Lounge' })
+  }
+
+  // ---- Private Jet Lounge (east) -------------------------------------------------------------------------------------
+  {
+    const L = lounge({ id: 'lounge-jet', name: 'Private Jet Lounge', side: 1, z0: -234, z1: -214, accent: '#3b1f66', floor: '#4a3470', sign: 'Private Jet Lounge  ✈', signFg: '#f1e4ff', signBorder: '#b58cf0', signBg: '#26124a' })
+    const { X, zc, yawFront, rr } = L
+    counter(X(2.4), zc + 8.4, 3.2, 0.8, false, 'woodDark')
+    ctx.npcs.push({ type: 'staff', x: X(3.4), z: zc + 8.4, yaw: yawFront, uniform: 'navy', hat: false, role: 'shop', line: 'Welcome aboard. Our suites are available by the hour.' })
+    ctx.npcs.push({ type: 'staff', x: X(6), z: zc - 7.5, yaw: yawFront, uniform: 'white', hat: false, role: 'food', line: 'Can I bring you a snack plate?' })
+    // private suites along the back wall
+    ;[-7.5, -3, 1.5, 6].forEach((v, i) => {
+      for (const e of [-2.25, 2.25]) {
+        box(0.1, 2.8, 0.08, 'glassFrame', X(11.2), Y + 1.4, zc + v + e)
+      }
+      box(0.1, 2.6, 4.2, 'glassTint', X(8.6), Y + 1.4, zc + v)
+      sofa(X(12.6), zc + v, yawFront + Math.PI, 2.2, lm(['#6b4a9a', '#3e7a8a', '#8a4a5a', '#4a5a8a'][i], { roughness: 0.6 }))
+      box(0.8, 0.45, 1.0, 'black', X(10.4), Y + 0.23, zc + v, { col: true })
+      box(0.06, 1.0, 1.7, 'black', X(13.85), Y + 1.6, zc + v)
+      box(0.04, 0.8, 1.5, glowM('#3a78ff', 1.1), X(13.78), Y + 1.6, zc + v)
+      S(textSign(`Suite ${i + 1}`, 1.6, 0.5, { size: 0.6, bg: '#26124a', fg: '#f1e4ff' }), X(8.45), Y + 3.0, zc + v, yawFront)
+    })
+    for (const [u, v] of [[4.5, -6.5], [4.5, -2.5]]) {
+      sofa(X(u), zc + v, yawFront, 2.8, lm('#8a6ab8', { roughness: 0.6 }))
+      box(1.0, 0.4, 1.0, 'white', X(u + 1.8), Y + 0.2, zc + v, { col: true })
+    }
+    box(0.9, 1.3, 0.9, 'white', X(6), Y + 1.0, zc + 3.5, { col: true }) // mock jet model plinth
+    box(0.2, 0.2, 1.4, 'white', X(6), Y + 1.95, zc + 3.5)
+    box(0.9, 0.05, 0.25, 'white', X(6), Y + 1.95, zc + 3.5)
+    ctx.shops.push({ id: 'lounge-jet', name: 'Private Jet Lounge', kind: 'service', x: X(2.4), y: Y, z: zc + 8.4, items: [{ id: 'suite', name: 'Private suite (1 hour)', price: 250, desc: 'Quiet suite with a screen' }, { id: 'jet-snack', name: 'Snack plate', price: 80, desc: 'Canapes and fruit' }, { id: 'jet-juice', name: 'Sparkling juice', price: 60, desc: 'Champagne-free' }] })
+    ctx.interactables.push({ id: 'shop-lounge-jet', kind: 'shop', shopId: 'lounge-jet', x: X(1.0), y: Y + 1.3, z: zc + 8.4, radius: 2.6, verb: 'Browse', object: 'Private Jet Lounge' })
+  }
+
+  // ---- Play & Relax arcade (west) ----------------------------------------------------------------------------------------
+  {
+    const L = lounge({ id: 'lounge-play', name: 'Play & Relax', side: -1, z0: -252, z1: -238, accent: '#0e7f8a', floor: '#2a3a52', signFg: '#e6fffd', signBorder: '#42e0d6', signBg: '#0a4a52', signW: 7 })
+    const { X, zc, yawFront, rr, s } = L
+    const faceDir = -s // direction toward the interior along x
+    ;[-5.5, -3.3, -1.1, 1.1, 3.3, 5.5].forEach((v, i) => {
+      const cx = X(13)
+      const bodyM = lm(['#c4202b', '#2f6fe0', '#8a4fd0', '#1f8a4c', '#ee7a2a', '#12a3b4'][i], { roughness: 0.4 })
+      box(0.8, 1.7, 0.9, bodyM, cx, Y + 0.85, zc + v, { cast: true, col: true })
+      box(0.6, 0.12, 0.9, 'black', cx + faceDir * 0.55, Y + 1.0, zc + v) // control panel
+      box(0.2, 0.2, 0.8, glowM(['#33d4ff', '#ff9a2a'][i % 2], 1.5), cx + faceDir * 0.3, Y + 1.95, zc + v) // marquee
+      arcadeScreens.push({ x: cx + faceDir * 0.43, y: Y + 1.35, z: zc + v, yaw: faceDir > 0 ? Math.PI / 2 : -Math.PI / 2, col: i })
+      stool(X(11.3), zc + v, 'black')
+    })
+    for (const u of [10.2, 12.3]) {
+      box(0.08, 0.02, 12.8, glowM('#33d4ff', 1.6), X(u), Y + 0.04, zc)
+    }
+    box(0.08, 0.02, 12.8, glowM('#ff9a2a', 1.6), X(9.2), Y + 0.04, zc)
+    for (const [u, v, c] of [[4.2, -4.5, '#e96fa0'], [5.8, -2.8, '#2f6fe0'], [4.2, 3.2, '#f0b429'], [5.8, 4.6, '#2f9e5a']]) ball(0.6, lm(c, { roughness: 0.85 }), X(u), Y + 0.3, zc + v, { seg: 10, sy: 0.55 })
+    sofa(X(2.4), zc - 5.5, yawFront, 2.6, lm('#0e7f8a', { roughness: 0.6 }))
+    counter(X(1.8), zc + 5.8, 2.6, 0.8, false, 'woodDark')
+    S(textSign('Arcade', 3.2, 0.8, { size: 0.65, bg: '#0a1a2e', fg: '#42e0d6', border: '#ff9a2a' }), X(12.5), Y + 3.6, zc, yawFront)
+    ctx.npcs.push({ type: 'staff', x: X(3), z: zc + 5.8, yaw: yawFront, uniform: 'blue', hat: true, role: 'shop', line: 'Grab a token and have a go! The cabinets are just for show today.' })
+    ctx.shops.push({ id: 'lounge-play', name: 'Play & Relax', kind: 'service', x: X(1.8), y: Y, z: zc + 5.8, items: [{ id: 'token', name: 'Play token', price: 20, desc: 'One game' }, { id: 'gamepack', name: 'Game pack', price: 90, desc: '6 tokens' }, { id: 'play-snack', name: 'Snack', price: 35, desc: 'Popcorn' }] })
+    ctx.interactables.push({ id: 'shop-lounge-play', kind: 'shop', shopId: 'lounge-play', x: X(0.9), y: Y + 1.3, z: zc + 5.8, radius: 2.6, verb: 'Browse', object: 'Play & Relax' })
+  }
+
+  // ---- Saltmere Kitchen (east) food hall -------------------------------------------------------------------------------------
+  {
+    const L = lounge({ id: 'kitchen', name: 'Saltmere Kitchen', side: 1, z0: -252, z1: -238, accent: '#a8161f', floor: '#9a7a5a', signFg: '#fff1d8', signBorder: '#f0b429', signBg: '#7a1018', signW: 7 })
+    const { X, zc, yawFront, rr } = L
+    const stations = [['Sushi', -5.2, '#e8643c'], ['Coffee', -1.7, '#7b5a3a'], ['Fresh', 1.7, '#3a9a5a'], ['Cream', 5.2, '#e96fa0']]
+    const items = { Sushi: [['sushi-set', 'Sushi set', 110, '12 pieces'], ['ramen', 'Ramen', 90, 'Miso broth']], Coffee: [['k-latte', 'Latte', 40, 'Fresh espresso']], Fresh: [['k-salad', 'Fresh salad', 70, 'Seasonal greens'], ['k-wrap', 'Wrap', 65, 'Chicken and slaw']], Cream: [['k-ice', 'Ice cream', 45, 'Two scoops'], ['k-cake', 'Cake slice', 55, 'Vanilla sponge']] }
+    ctx.shops.push({ id: 'kitchen', name: 'Saltmere Kitchen', kind: 'food', x: X(10.6), y: Y, z: zc, items: Object.values(items).flat().map(([id, name, price, desc]) => ({ id, name, price, desc })) })
+    stations.forEach(([name, v, c]) => {
+      counter(X(12.4), zc + v, 3.2, 0.9, true, 'offwhite')
+      box(0.5, 0.06, 3.0, lm(c), X(12.0), Y + 1.12, zc + v)
+      box(0.9, 0.9, 3.2, 'charcoal', X(13.3), Y + 0.45, zc + v, { col: true })
+      box(0.2, 2.2, 3.2, 'charcoal', X(13.8), Y + 1.9, zc + v)
+      S(textSign(name, 3.0, 0.7, { size: 0.65, bg: c, fg: '#fff' }), X(11.0), Y + 3.4, zc + v, yawFront)
+      S(textSign(`${name} menu\n`.trim(), 2.2, 0.6, { size: 0.5, bg: '#16181c', fg: '#ffe9c0', border: '#c9a063' }), X(13.65), Y + 2.4, zc + v, yawFront)
+      for (let k = 0; k < 4; k++) ball(0.1, pick(rr, [lm(c), PAL[6], PAL[2]]), X(12.4), Y + 1.18, zc + v - 1.2 + k * 0.8, { seg: 8, sy: 0.6 })
+      ctx.npcs.push({ type: 'staff', x: X(13.4), z: zc + v, yaw: yawFront, uniform: name === 'Cream' ? 'white' : 'red', hat: true, role: 'food', line: `${name} station: freshly made, just for you.` })
+      ctx.interactables.push({ id: `shop-kitchen-${name}`, kind: 'shop', shopId: 'kitchen', x: X(10.9), y: Y + 1.3, z: zc + v, radius: 2.2, verb: 'Order', object: `Saltmere Kitchen · ${name}` })
+    })
+    for (const [u, v] of [[5, -5], [5, 0], [5, 5], [8, -5], [8, 5]]) {
+      cyl(0.5, 0.05, 'white', X(u), Y + 0.75, zc + v, { seg: 16, col: true })
+      cyl(0.05, 0.72, 'black', X(u), Y + 0.38, zc + v, { seg: 8 })
+      for (let k = 0; k < 4; k++) {
+        const a = (k / 4) * Math.PI * 2
+        redChair(X(u) + Math.cos(a) * 0.85, zc + v + Math.sin(a) * 0.85, a + Math.PI / 2)
+      }
+    }
+  }
+
+  // ---- direction signs ---------------------------------------------------------------------------------------------------------
+  hangSign(scene, 'Gate 2  ↑      Gates 3 to 5  ↑', 10, 0, Y + 6.5, -134, 0, { h: 1.1 })
+  hangSign(scene, 'Gates 2 to 5', 5, -6, Y + 6.3, -200, 0, { arrow: '^' })
+  hangSign(scene, 'First Class Lounge · Dining · Library · Garden terrace  ←', 14, -10, Y + 5.6, -208, 0, { size: 0.46, h: 1.0 })
+  hangSign(scene, 'Private Jet Lounge · Play & Relax · Kitchen  →', 12.5, 10, Y + 5.6, -208, 0, { size: 0.46, h: 1.0 })
+
+  // arcade screens: one instanced draw with an animated canvas
+  {
+    const cv = document.createElement('canvas')
+    cv.width = 128
+    cv.height = 96
+    const g2 = cv.getContext('2d')
+    const tex = new CanvasTexture(cv)
+    tex.colorSpace = SRGBColorSpace
+    const im = new InstancedMesh(new PlaneGeometry(0.7, 0.5), new MeshBasicMaterial({ map: tex, toneMapped: false }), arcadeScreens.length)
+    const q = new Quaternion()
+    const qx = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -0.35)
+    const qy = new Quaternion()
+    const m4 = new Matrix4()
+    const cols = ['#ff5a5a', '#5ab0ff', '#c08aff', '#5affb0', '#ffb05a', '#5ae8ff']
+    arcadeScreens.forEach((a, i) => {
+      qy.setFromAxisAngle(new Vector3(0, 1, 0), a.yaw)
+      q.copy(qy).multiply(qx)
+      m4.compose(new Vector3(a.x, a.y, a.z), q, new Vector3(1, 1, 1))
+      im.setMatrixAt(i, m4)
+      im.setColorAt(i, new Color(cols[i % cols.length]))
+    })
+    scene.add(im)
+    let acc = 0
+    let frame = 0
+    const draw = () => {
+      g2.fillStyle = '#050816'
+      g2.fillRect(0, 0, 128, 96)
+      for (let i = 0; i < 14; i++) {
+        g2.fillStyle = ['#33d4ff', '#ff9a2a', '#ffffff', '#3dff7a'][i % 4]
+        g2.fillRect((i * 37 + frame * 5) % 120, (i * 23 + frame * 3) % 88, 6, 6)
+      }
+      g2.fillStyle = '#ffd23c'
+      g2.fillRect(56 + Math.sin(frame * 0.4) * 40, 80, 16, 6)
+      tex.needsUpdate = true
+    }
+    draw()
+    updaters.push((dt) => {
+      acc += dt
+      if (acc > 0.15) {
+        acc = 0
+        frame++
+        draw()
+      }
+    })
+  }
+  updaters.push((dt, t, player) => {
+    for (const d of lDoors) {
+      const near = !!player && Math.hypot(player.position.x - d.x, player.position.z - d.z) < 4.5
+      if (near !== d.was) {
+        d.was = near
+        playSfx(near ? 'door-open' : 'door-close', { x: d.x, y: Y + 2, z: d.z })
+      }
+      d.open += ((near ? 1 : 0) - d.open) * Math.min(1, dt * 3.2)
+      d.pl.position.z = -1 - d.open * 1.9
+      d.pr.position.z = 1 + d.open * 1.9
+    }
+    for (const b of belts) b.update(t)
+    if (!player || !player.carry) return
+    const p = player.position
+    for (const b of belts) {
+      if (Math.abs(p.x - b.x) < 1.1 && p.z > b.z0 + 0.4 && p.z < b.z1 - 0.4 && player.grounded && Math.abs(p.y - Y) < 0.5) {
+        player.carry.z += b.dir * 1.4
+        player.onEscalator = true
+      }
+    }
+  })
 
   // ---- decor: lamps, ads, boards, posters ----------------------------------------------------------------------------------
   const amber = glowM('#ffb347', 1.4)
@@ -804,7 +1301,7 @@ export function buildAirside(scene, ctx) {
   // poster frames on the spine fascia gaps (between shops, spine side)
   const pz = [-130.2, -150.2, -170.2, -190.2]
   pz.forEach((z, i) => {
-    for (const s of [-1, 1]) wallPoster(scene, s * 18.2, Y + 2.7, z, s < 0 ? Math.PI / 2 : -Math.PI / 2, i + (s > 0 ? 2 : 0), 1.6, 2.2)
+    for (const s of [-1, 1]) poster(s * 18.2, Y + 2.7, z, s < 0 ? Math.PI / 2 : -Math.PI / 2, i + (s > 0 ? 2 : 0), 1.6, 2.2)
   })
   for (const z of [-96, -132, -176]) {
     wreath(-39.6, Y + 5, z, Math.PI / 2)
@@ -834,8 +1331,8 @@ export function buildAirside(scene, ctx) {
   const walkB = [[4, -215], [3, -170], [4, -130], [3, -95], [4, -130], [3, -170]]
   const walkC = [[0, -72], [-2, -100], [2, -118], [-3, -140], [2, -118], [-2, -100]]
   const unis = ['red', 'blue', 'green', 'brown', 'white']
-  ;[walkA, walkB, walkC, walkA.slice().reverse(), walkB.slice().reverse()].forEach((w, i) => ctx.npcs.push({ type: 'passenger', x: w[0][0], z: w[0][1], yaw: Math.PI, uniform: unis[i % 5], hat: i % 2 === 0, walk: w, y: Y, line: 'Happy holidays! Which gate are you heading to?', role: 'passenger' }))
-  for (const [x, z] of [[-24, -98], [-18, -119], [22, -96], [16, -121]]) ctx.npcs.push({ type: 'passenger', x, z, yaw: 0, uniform: pick(r, unis), hat: false, role: 'sitter', line: 'Mmm, this coffee is lovely.', y: Y })
+  ;[walkA, walkB, walkC].forEach((w, i) => ctx.npcs.push({ type: 'passenger', x: w[0][0], z: w[0][1], yaw: Math.PI, uniform: unis[i % 5], hat: i % 2 === 0, walk: w, y: Y, line: 'Happy holidays! Which gate are you heading to?', role: 'passenger' }))
+  for (const [x, z] of [[-24, -98], [22, -96]]) ctx.npcs.push({ type: 'passenger', x, z, yaw: 0, uniform: pick(r, unis), hat: false, role: 'sitter', line: 'Mmm, this coffee is lovely.', y: Y })
 
   // ---- steam + animation -----------------------------------------------------------------------------------------------------------
   const steam = []
@@ -870,7 +1367,7 @@ export function buildAirside(scene, ctx) {
       adT = 0
       for (const a of ads) a.userData.next()
     }
-    for (const u of updaters) u(dt, t)
+    for (const u of updaters) u(dt, t, player)
     for (const j of jets) j.update(dt, t)
     for (const g of gates) {
       const target = g.open ? 1 : 0
@@ -894,6 +1391,10 @@ export function buildAirside(scene, ctx) {
     g._col = () => g.doorCol
     g._add = () => (g.doorCol = addFixed(RAPIER.ColliderDesc.cuboid(0.3, 2, 2), { x: g.doorMesh.position.x, y: Y + 2, z: g.z }))
   })
+  flushSigns(scene)
+  flushBoards(scene, board)
+  vcConvert(startCast, startFlat)
+  scene.add(bake(jetStatic, false))
   return { update, gates, bounds: AIRSIDE_BOUNDS }
 }
 
@@ -941,25 +1442,19 @@ function buildJet(scene, side, gateZ, livery, r) {
     add(new CylinderGeometry(0.1, 0.1, 2.6, 6), grey, x, 2.5, z)
     add(new CylinderGeometry(0.55, 0.55, 0.4, 12), dark, x, 0.55, z + (z ? 0.0 : 0.25), Math.PI / 2, 0, 0)
   }
-  const baked = bake(g, true)
-  const root = new Group()
-  root.add(baked)
-  // beacon lights
+  const noseSide = side
+  g.position.set(side * (HALF + 20 + L / 2), 0, gateZ + 2.2)
+  g.rotation.y = side < 0 ? 0 : Math.PI
+  jetStatic.add(g)
   const bm = new MeshBasicMaterial({ color: new Color('#ff2020').multiplyScalar(2) })
-  const b1 = new Mesh(new SphereGeometry(0.2, 6, 6), bm)
-  b1.position.set(-L / 2 - 2.5, cy + 7.8, 0)
-  const b2 = new Mesh(new SphereGeometry(0.2, 6, 6), bm)
-  b2.position.set(0, cy + R, 0)
-  root.add(b1, b2)
-  // nose toward the terminal: local +X must point toward the building
-  const noseX = side * (HALF + 19)
-  root.position.set(side * (HALF + 20 + L / 2 + 0), 0, gateZ + 2.2)
-  root.rotation.y = side < 0 ? 0 : Math.PI
-  scene.add(root)
+  const b1 = new Mesh(new SphereGeometry(0.25, 6, 6), bm)
+  b1.position.set(side * (HALF + 20 + L / 2 + (L / 2 + 2.5) * (side < 0 ? -1 : 1) * -1 * 0) , cy + 7.8, 0)
+  b1.position.set(side * (HALF + 20 + L / 2) + (side < 0 ? -1 : 1) * (L / 2 + 2.5) * 1, cy + 7.8, gateZ + 2.2)
+  scene.add(b1)
   return {
     update(dt, t) {
       const on = Math.sin(t * 6 + gateZ) > 0.6
-      b1.visible = b2.visible = on
+      b1.visible = on
     },
   }
 }

@@ -33,13 +33,13 @@ export function buildTerminal(scene) {
   const anim = { doors: [], escalators: [] }
 
   // ---- Floors ----------------------------------------------------------------------------
-  plane(W, -zB, tiledMat('floor', W, -zB, 3), 0, 0.02, zB / 2)
+  plane(W, -zB, tiledMat('floor', W, -zB, 3), 0, 0.03, zB / 2)
   // upper floor slab (collider + visuals)
   slab('concrete', x0, UP - T.slab, zB, x1, UP, mezzZ, { cast: true })
   colBox(x0, UP - T.slab, zB, x1, UP, mezzZ)
-  plane(W, mezzZ - zB, tiledMat('floor', W, mezzZ - zB, 3), 0, UP + 0.012, (mezzZ + zB) / 2)
+  plane(W, mezzZ - zB, tiledMat('floor', W, mezzZ - zB, 3), 0, UP + 0.02, (mezzZ + zB) / 2)
   // security flooring (dark carpet) where the lanes are
-  plane(60, 14, tiledMat('carpet', 60, 14, 2), 0, UP + 0.02, -53.5)
+  plane(60, 14, tiledMat('carpet', 60, 14, 2), 0, UP + 0.04, -53.5)
 
   // ---- Walls -----------------------------------------------------------------------------
   // west / east: low solid panel + glass curtain wall with mullions

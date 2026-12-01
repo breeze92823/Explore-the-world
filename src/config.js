@@ -147,8 +147,8 @@ export const TOUCH = {
 // --- Camera (camera.js) -------------------------------------------------------
 export const CAMERA = {
   fov: 70,
-  near: 0.1,
-  far: 1200,
+  near: 0.25, // a larger near plane keeps depth precision (no z-fighting on far surfaces)
+  far: 900,
   startPitch: 0.14, // radians above the horizon (low chase cam)
   minPitch: -0.35,
   maxPitch: 1.25,

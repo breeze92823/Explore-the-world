@@ -117,10 +117,10 @@ export function buildLandside(scene) {
   // ---- ground, road, pavement ------------------------------------------------------------
   addFixed(RAPIER.ColliderDesc.cuboid(600, 1, 600), { x: 0, y: -1, z: 0 }, null, { friction: 0.9 })
   plane(1400, 1400, tiledMat('snow', 1400, 1400, 8), 0, -0.04, 0)
-  plane(1400, ROAD_Z1 - ROAD_Z0, tiledMat('asphalt', 1400, ROAD_Z1 - ROAD_Z0, 6), 0, 0.012, (ROAD_Z0 + ROAD_Z1) / 2)
+  plane(1400, ROAD_Z1 - ROAD_Z0, tiledMat('asphalt', 1400, ROAD_Z1 - ROAD_Z0, 6), 0, 0.015, (ROAD_Z0 + ROAD_Z1) / 2)
   // pavement slab in front of the terminal (raised kerb)
   box(220, 0.14, ROAD_Z0, 'concrete', 0, 0.07, ROAD_Z0 / 2, { cast: false })
-  plane(220, ROAD_Z0, tiledMat('pavers', 220, ROAD_Z0, 5), 0, 0.145, ROAD_Z0 / 2)
+  plane(220, ROAD_Z0, tiledMat('pavers', 220, ROAD_Z0, 5), 0, 0.16, ROAD_Z0 / 2)
   col(110, 0.07, ROAD_Z0 / 2, 0, 0.07, ROAD_Z0 / 2)
   // far-side pavement and park
   plane(220, 6, tiledMat('pavers', 220, 6, 5), 0, 0.02, ROAD_Z1 + 3)
@@ -130,16 +130,16 @@ export function buildLandside(scene) {
   const white = mat('white')
   for (let x = -100; x < 100; x += 8) {
     const m = new Mesh(new BoxGeometry(3.6, 0.02, 0.16), white)
-    m.position.set(x, 0.03, 22.6)
+    m.position.set(x, 0.05, 22.6)
     bins.flat.add(m)
   }
-  box(220, 0.02, 0.18, 'yellow', 0, 0.03, ROAD_Z1 - 0.5)
-  box(220, 0.02, 0.18, 'yellow', 0, 0.03, ROAD_Z1 - 0.9)
+  box(220, 0.02, 0.18, 'yellow', 0, 0.05, ROAD_Z1 - 0.5)
+  box(220, 0.02, 0.18, 'yellow', 0, 0.05, ROAD_Z1 - 0.9)
   // bays along the pavement side: drop-off (x -60..0) and taxi rank (x 0..60)
   for (let x = -60; x <= 60; x += 6) {
-    box(0.14, 0.02, 4.4, 'white', x, 0.03, ROAD_Z0 + 2.4)
+    box(0.14, 0.02, 4.4, 'white', x, 0.05, ROAD_Z0 + 2.4)
   }
-  box(120, 0.02, 0.14, 'white', 0, 0.03, ROAD_Z0 + 4.6)
+  box(120, 0.02, 0.14, 'white', 0, 0.05, ROAD_Z0 + 4.6)
   const roadText = (text, x, z, w, h = 1.2) => {
     const s = canvasSign(w, h, (g, cw, ch) => {
       g.fillStyle = 'rgba(245,245,240,0.92)'
@@ -149,14 +149,14 @@ export function buildLandside(scene) {
       g.fillText(text, cw / 2, ch / 2)
     }, { pxPerM: 96, emissive: false })
     s.rotation.x = -Math.PI / 2
-    s.position.set(x, 0.035, z)
+    s.position.set(x, 0.055, z)
     scene.add(s)
   }
   roadText('DROP-OFF', -36, ROAD_Z0 + 6.2, 7)
   roadText('TAXIS', 30, ROAD_Z0 + 6.2, 5)
   roadText('DROP-OFF', -52, ROAD_Z0 + 6.2, 7)
   // zebra crossing
-  for (let i = 0; i < 9; i++) box(0.55, 0.02, 3.2, 'white', -12 + i * 1.0 - 4.5, 0.03, 26.8 + 0.0 - 0)
+  for (let i = 0; i < 9; i++) box(0.55, 0.02, 3.2, 'white', -12 + i * 1.0 - 4.5, 0.05, 26.8 + 0.0 - 0)
 
   // bollards along the kerb (white reflective band)
   for (let x = -86; x <= 86; x += 4) {
@@ -167,12 +167,12 @@ export function buildLandside(scene) {
   // entrance floor mats on the pavement + steel drainage strips
   for (const dx of [-26, 0, 26]) {
     box(7, 0.02, 3, 'charcoal', dx, 0.16, 2.0)
-    for (let i = 0; i < 6; i++) box(0.12, 0.03, 3, 'steelLight', dx - 3 + i * 1.2, 0.17, 2.0)
+    for (let i = 0; i < 6; i++) box(0.12, 0.05, 3, 'steelLight', dx - 3 + i * 1.2, 0.17, 2.0)
   }
   // round tree grates / circular mats in the pavement (like the reference)
   for (let x = -40; x <= 44; x += 12) {
     if (Math.abs(x) < 8 || Math.abs(Math.abs(x) - 26) < 5) continue
-    cyl(0.9, 0.03, 'woodDark', x, 0.16, 6.2, { seg: 20 })
+    cyl(0.9, 0.05, 'woodDark', x, 0.16, 6.2, { seg: 20 })
   }
 
   // lamps, trees, benches, planters
