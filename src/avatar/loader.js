@@ -11,6 +11,7 @@
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import {
+  BufferAttribute,
   Color,
   FrontSide,
   MeshStandardMaterial,
@@ -135,7 +136,7 @@ async function applyPart(root, slot, id) {
   if (!skinnedSource && !plainSource) return
 
   if (!skinnedSource) {
-    target.geometry = plainSource.geometry
+    target.geometry = ensureSkinAttributes(plainSource.geometry.clone(), target)
     return
   }
 
@@ -158,7 +159,27 @@ async function applyPart(root, slot, id) {
       skinIndex.needsUpdate = true
     }
   }
-  target.geometry = geometry
+  target.geometry = ensureSkinAttributes(geometry, target)
+}
+
+// A SkinnedMesh crashes in computeBoundingSphere (and the whole render loop
+// with it) if its geometry lacks skinIndex/skinWeight. Parts that ship without
+// them get rigidly bound to the bone the stock mesh is mostly weighted to.
+function ensureSkinAttributes(geometry, target) {
+  if (geometry.getAttribute('skinIndex') && geometry.getAttribute('skinWeight')) return geometry
+  const old = target.geometry
+  const oldIndex = old?.getAttribute('skinIndex')
+  const bone = oldIndex ? oldIndex.getX(0) : 0
+  const count = geometry.getAttribute('position').count
+  const indices = new Uint16Array(count * 4)
+  const weights = new Float32Array(count * 4)
+  for (let i = 0; i < count; i += 1) {
+    indices[i * 4] = bone
+    weights[i * 4] = 1
+  }
+  geometry.setAttribute('skinIndex', new BufferAttribute(indices, 4))
+  geometry.setAttribute('skinWeight', new BufferAttribute(weights, 4))
+  return geometry
 }
 
 async function applyItem(root, slot, id) {
