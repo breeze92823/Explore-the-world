@@ -5,6 +5,7 @@ import { onKey } from './input.js'
 import { announce, playSfx } from './audio.js'
 import { makeDish, makeTray, TRAY_SLOTS } from './airport/food.js'
 import './ui/inflight.css'
+import { gameEvent } from './events.js'
 
 // Life in your seat (game.js owns the trip; plane.js the cabin; airport/food.js the dishes), ported in spirit from
 // Dont-miss-your-flight's inflight.js but sized for this game:
@@ -83,7 +84,8 @@ export function createInflight({ scene, hud, plane, S, spend, earn, extras = {} 
   const inFlightStage = () => S.stage === 'flying' || S.stage === 'landing'
   const cruising = () => S.stage === 'flying' && S.cruiseLeft != null
   const busyUi = () => hud.isModalOpen?.() || extras.isOpen?.()
-  const seatTier = () => (S.seatIt?.cabinClass === 'business' ? 1 : 3)
+  // business pod = everything; a Premium (or Business) ticket in an economy seat = the premium menu too
+  const seatTier = () => (S.seatIt?.cabinClass === 'business' ? 1 : S.cabin === 'premium' || S.cabin === 'business' ? 2 : 3)
 
   // ---- Seat belt + sign -------------------------------------------------------------------------------------------
   function sign(on, why) {
@@ -103,6 +105,7 @@ export function createInflight({ scene, hud, plane, S, spend, earn, extras = {} 
     if (st.signPaid || !st.sign || !st.belted || st.signT > BELT.graceS) return
     st.signPaid = true
     earn(BELT.goodCoins)
+    gameEvent('belt')
     playSfx('yum')
     toast(`Model passenger! +${BELT.goodCoins} coins`, 'good')
   }
@@ -144,7 +147,9 @@ export function createInflight({ scene, hud, plane, S, spend, earn, extras = {} 
     if (T.hitIn <= 0 && k > 0.5) {
       T.hitIn = rr(1.3, 2.2)
       plane.turb = TURB.shake * 1.7 // a bump (decays on the next frame)
-      if (!S.seated) {
+      if (!S.seated && extras.perk?.('steady')) {
+        toast('Steady on your feet (travel tablets)!', 'good', 1.8)
+      } else if (!S.seated) {
         const a = Math.random() * Math.PI * 2
         player.velocity.x += Math.cos(a) * BELT.stumble
         player.velocity.z += Math.sin(a) * BELT.stumble * 0.6
@@ -228,7 +233,7 @@ export function createInflight({ scene, hud, plane, S, spend, earn, extras = {} 
       for (const i of list.filter((q) => q.cat === cat)) choices.push({ id: i.id, label: `${i.icon} ${i.name}`, sub: `${label} · ${i.desc}`, badge: String(i.price), disabled: S.coins < i.price })
     }
     playSfx('ui-open')
-    const pick = await hud.dialog({ title: tier === 1 ? 'Business menu' : 'Economy menu', subtitle: 'Prices in coins. An attendant brings it to your tray.', icon: 'info', choices, cancel: true })
+    const pick = await hud.dialog({ title: tier === 1 ? 'Business menu' : tier === 2 ? 'Premium menu' : 'Economy menu', subtitle: 'Prices in coins. An attendant brings it to your tray.', icon: 'info', choices, cancel: true })
     if (!pick || !S.seated) return
     const item = ITEMS[pick]
     if (!item || !spend(item.price)) return toast('Not enough coins.', 'bad', 2.5)
@@ -268,6 +273,9 @@ export function createInflight({ scene, hud, plane, S, spend, earn, extras = {} 
         d.done = true
         playSfx('yum')
         toast(`${item.icon} ${item.name}: ${EFFECT_TAG[item.effect] || 'Yum!'}`, 'good', 3)
+        gameEvent('meal')
+        const buff = { speed: 'speed', jump: 'jump', turbo: 'turbo', full: 'fed', happy: 'speed' }[item.effect]
+        if (buff) gameEvent('buff', { buff })
         for (const pc of pcs || []) pc.visible = false
         if (d.dish.liquid) d.dish.liquid.scale.y = 0.001
       }

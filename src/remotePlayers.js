@@ -8,12 +8,21 @@ import { disposeAnimator, makeAnimator } from './avatar/animator.js'
 import { dressWithKit, loadCustomCharacter } from './avatar/kit.js'
 import * as bloxity from './bloxity.js'
 import { isEquipped } from './avatar/cdn.js'
+import { COSMETICS, TIERS } from './progressData.js'
 
 const FOLLOW = 12 // 1/s: how fast a remote player glides to its latest pose
 const TELEPORT = 25 // m: further than this snaps (boarding, respawn)
 const TAG_HEIGHT = 2.35 // m above the feet
 
-function nameTag(text) {
+// Roster `flair` = "<tier>.<tag>.<trail>" (progress.js flair()); only known ids are used.
+const TIER = Object.fromEntries(TIERS.map((t) => [t.id, t]))
+const COSM = Object.fromEntries(COSMETICS.map((c) => [c.id, c]))
+function parseFlair(raw) {
+  const [tier, tag, trail] = String(raw || '').split('.')
+  return { tier: TIER[tier] || null, tag: COSM[tag]?.slot === 'tag' ? COSM[tag] : null, trail: COSM[trail]?.slot === 'trail' ? trail : '' }
+}
+
+function nameTag(text, flair = {}) {
   const c = document.createElement('canvas')
   c.width = 256
   c.height = 64
@@ -21,13 +30,21 @@ function nameTag(text) {
   g.font = '600 30px Fredoka, system-ui, sans-serif'
   g.textAlign = 'center'
   g.textBaseline = 'middle'
-  const label = (text || 'Traveller').slice(0, 18)
+  const icon = flair.tag?.icon ? `${flair.tag.icon} ` : ''
+  const label = `${icon}${(text || 'Traveller').slice(0, 18 - icon.length)}`
   const w = Math.min(244, g.measureText(label).width + 28)
   g.fillStyle = 'rgba(10,20,40,0.62)'
   g.beginPath()
   g.roundRect((256 - w) / 2, 8, w, 48, 24)
   g.fill()
-  g.fillStyle = '#fff'
+  // frequent-flyer tier rim (Silver and up) and the name tag cosmetic's colour
+  const rim = flair.tier && flair.tier.id !== 'bronze' ? flair.tier.color : null
+  if (rim) {
+    g.lineWidth = 4
+    g.strokeStyle = rim
+    g.stroke()
+  }
+  g.fillStyle = flair.tag?.color || '#fff'
   g.fillText(label, 128, 33)
   const tex = new CanvasTexture(c)
   tex.minFilter = LinearFilter
@@ -55,6 +72,8 @@ export function createRemotePlayers(scene) {
     listen?.listen?.('avatar', () => relook(r))
     // Their emote (Boxity catalogue id, '' = stopped): fetched from Boxity and played on their character.
     listen?.listen?.('emote', () => reemote(r))
+    // Their flyer tier, name tag style and trail.
+    listen?.listen?.('flair', () => retag(r))
     retag(r)
     relook(r)
   }
@@ -128,14 +147,18 @@ export function createRemotePlayers(scene) {
 
   function retag(r) {
     const name = r.state.username || 'Traveller'
-    if (name === r.name) return
+    const flair = r.state.flair || ''
+    if (name === r.name && flair === r.flair) return
     r.name = name
+    r.flair = flair
+    const f = parseFlair(flair)
+    r.trail = { x: 0, y: 0, z: 0, speed: 0, kind: f.trail, acc: 0 }
     if (r.tag) {
       r.group.remove(r.tag)
       r.tag.material.map?.dispose()
       r.tag.material.dispose()
     }
-    r.tag = nameTag(name)
+    r.tag = nameTag(name, f)
     r.tag.position.y = TAG_HEIGHT
     r.group.add(r.tag)
   }
@@ -186,5 +209,26 @@ export function createRemotePlayers(scene) {
     return null
   }
 
-  return { add, remove, clear, update, groupByName, get count() { return others.size } }
+  // Trail emitters for trails.js (players with a trail cosmetic), refreshed in place.
+  const emitters = []
+  function trailEmitters() {
+    emitters.length = 0
+    for (const r of others.values()) {
+      if (!r.trail?.kind) continue
+      r.trail.x = r.group.position.x
+      r.trail.y = r.group.position.y
+      r.trail.z = r.group.position.z
+      r.trail.speed = r.state.speed
+      emitters.push(r.trail)
+    }
+    return emitters
+  }
+  // How many other players match (e.g. on board / at the destination: x > 500).
+  function countWhere(fn) {
+    let n = 0
+    for (const r of others.values()) if (fn(r.state)) n++
+    return n
+  }
+
+  return { add, remove, clear, update, groupByName, trailEmitters, countWhere, get count() { return others.size } }
 }

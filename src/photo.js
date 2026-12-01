@@ -4,6 +4,7 @@ import { segmentClear } from './physics.js'
 import { playSfx } from './audio.js'
 import { isFirstPerson } from './modes.js'
 import './ui/photo.css'
+import { gameEvent } from './events.js'
 
 // Photo mode (K / PHOTO on the seat bar, cruise only): the HUD and touch controls hide, the game holds still and you
 // frame a shot of yourself in your seat:
@@ -144,6 +145,7 @@ export function createPhoto({ S, playerGroup, toast }) {
         a.remove()
         setTimeout(() => URL.revokeObjectURL(a.href), 4000)
         toast('Photo saved!', 'good')
+        gameEvent('photo')
       }, 'image/png')
     } catch {
       toast('Could not save the photo.', 'bad')

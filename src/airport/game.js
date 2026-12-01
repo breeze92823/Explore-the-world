@@ -2,10 +2,14 @@ import { FLIGHTS, GAME, LANE_XS, SEC, SPAWN_POINT, T, SECURITY_EXIT } from './la
 import { announce, playSfx } from '../audio.js'
 import { buildRoute, createDirections } from './directions.js'
 import { createInflight } from '../inflight.js'
+import { createProgress } from '../progress.js'
+import { createCityFun } from './cityfun.js'
+import { gameEvent, onGameEvent } from '../events.js'
+import { clearBuffs } from '../buffs.js'
 
 // The airport journey: check in -> security -> airside -> board -> plane. Owns the quest state, the
 // interaction prompts, the HUD cards and the countdown. World modules register interactables / shops.
-export function createGame({ scene, hud, ctx, npcs, security, player, teleport, airside, plane, city, playerBag, bloxity, setSeated, onChange, onEvent }) {
+export function createGame({ scene, hud, ctx, npcs, security, player, teleport, airside, plane, city, playerBag, bloxity, setSeated, onChange, onEvent, getBuddies }) {
   const S = {
     stage: 'checkin', // checkin | security | airside | boarding | onboard | flying | landing | city
     cruiseLeft: null, // s until the landing starts (null = not cruising yet)
@@ -26,6 +30,9 @@ export function createGame({ scene, hud, ctx, npcs, security, player, teleport, 
     seated: false,
     zone: 'outside',
     announced: false,
+    cabin: 'economy', // economy | premium | business (kiosk)
+    boardedEarly: false,
+    photoPaid: false, // power bank perk: once per flight
   }
   const changed = () => onChange?.()
   // Progress milestones for the Bloxity features (leaderboards, results ad screen): 'flight' | 'stamp' | 'purchase'.
@@ -51,6 +58,11 @@ export function createGame({ scene, hud, ctx, npcs, security, player, teleport, 
   }
   const extras = {} // seat screen + photo mode hooks (filled in below)
   const inflight = createInflight({ scene, hud, plane, S, spend, earn, extras })
+  // Daily streak, missions, flyer tiers, cosmetics, buffs, collectibles (src/progress.js).
+  const progress = createProgress({ hud, S, earn, spend, toast: (...a) => inflight.toast(...a) })
+  progress.onChange(changed)
+  extras.perk = progress.perk
+  const cityFun = createCityFun({ scene, ctx, hud, progress, openShop: (shop) => openShop(shop), earn, toast: (...a) => inflight.toast(...a), setObjective: () => setObjective(), player })
   const passengerName = () => bloxity?.authState?.user?.username || bloxity?.authState?.user?.name || 'Traveller'
   const fmt = (s) => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.floor(Math.max(0, s) % 60)).padStart(2, '0')}`
   const gate = () => airside?.gates?.find((g) => String(g.n) === String(S.flight?.gate)) || airside?.gates?.[0]
@@ -63,7 +75,7 @@ export function createGame({ scene, hud, ctx, npcs, security, player, teleport, 
       security: ['Go through security', sub()],
       airside: ['Explore the airport', sub()],
       boarding: [`Boarding now at Gate ${S.flight?.gate}`, sub()],
-      onboard: ['Find a seat', 'Any Economy seat'],
+      onboard: ['Find a seat', S.cabin === 'business' ? 'Business pods at the front' : S.cabin === 'premium' ? 'Any Economy seat · Premium menu' : 'Any Economy seat'],
       flying: [`${S.flight?.code || 'Flight'} to ${S.flight?.dest || 'the North Pole'}`, S.cruiseLeft != null ? `Landing in ${fmt(S.cruiseLeft)}` : 'Taking off'],
       landing: ['Prepare for landing', 'Seat belt sign is on'],
       city: [`Welcome to ${S.flight?.dest || 'your destination'}`, 'Walk into the terminal to fly again'],
@@ -86,7 +98,8 @@ export function createGame({ scene, hud, ctx, npcs, security, player, teleport, 
     else if (id === 'boarding') hud.showCard({ id: 'bp', title: `${S.flight.code} to ${S.flight.dest}`, body: `Gate ${S.flight.gate} · Seat ${S.seat || '—'} · ${S.flight.airline}`, icon: 'ticket', duration: 5 })
     else {
       const it = S.items.find((i) => i.id === id)
-      hud.showCard({ id: 'item', title: it?.label || 'Item', body: 'Enjoy it later at your seat.', icon: 'bag', duration: 3 })
+      const itemId = it?.itemId || ''
+      hud.showCard({ id: 'item', title: it?.label || 'Item', body: progress.isGear(itemId) ? `Perk: ${progress.gearText(itemId)}` : 'A souvenir from your travels. Collect them all!', icon: 'bag', duration: 4 })
     }
   }
   hud.onHotbarSelect(useItem)
@@ -109,7 +122,8 @@ export function createGame({ scene, hud, ctx, npcs, security, player, teleport, 
     }
     if (S.stage === 'onboard' || S.stage === 'flying') {
       let b = null
-      for (const i of ctx.interactables) if (i.kind === 'seat' && i.cabinClass !== 'business' && (!b || Math.hypot(i.x - p.x, i.z - p.z) < Math.hypot(b.x - p.x, b.z - p.z))) b = i
+      const want = S.cabin === 'business' ? 'business' : 'economy'
+      for (const i of ctx.interactables) if (i.kind === 'seat' && (i.cabinClass === 'business' ? 'business' : 'economy') === want && (!b || Math.hypot(i.x - p.x, i.z - p.z) < Math.hypot(b.x - p.x, b.z - p.z))) b = i
       return b ? { x: b.x, y: 0, z: b.z } : { x: p.x, y: 0, z: p.z - 10 }
     }
     const gi = ctx.interactables.find((i) => i.kind === 'gate' && String(i.gate) === String(S.flight?.gate))
@@ -139,6 +153,9 @@ export function createGame({ scene, hud, ctx, npcs, security, player, teleport, 
     if (directions.on) refreshRoute()
   }
   function onCheckedIn(res) {
+    // Cabin upgrade (coins only; tier perks already applied to the price the kiosk showed)
+    const cab = progress.cabinOptions().find((c) => c.id === res.cabin)
+    S.cabin = cab && (cab.price === 0 || spend(cab.price)) ? cab.id : 'economy'
     S.checkedIn = true
     S.flight = res.flight || FLIGHTS[0]
     S.seat = res.seat
@@ -146,7 +163,8 @@ export function createGame({ scene, hud, ctx, npcs, security, player, teleport, 
     S.countdownOn = true
     addItem({ id: 'boarding', label: 'Boarding pass' })
     S.stamps = S.stamps.slice()
-    hud.showCard({ id: 'sec', title: 'Boarding pass ready', body: `Head up the escalator to security. ${S.flight.dest} · Gate ${S.flight.gate}`, icon: 'ticket', tone: 'success', duration: 7 })
+    const hot = progress.dotw()?.code === S.flight.code ? ' · Destination of the week: 2x landing coins!' : ''
+    hud.showCard({ id: 'sec', title: 'Boarding pass ready', body: `Head up the escalator to security. ${S.flight.dest} · Gate ${S.flight.gate}${hot}`, icon: 'ticket', tone: 'success', duration: 7 })
     toStage('security')
     showDirections(true)
     playSfx('chime')
@@ -172,13 +190,16 @@ export function createGame({ scene, hud, ctx, npcs, security, player, teleport, 
       case 'gate':
         return S.boarding && S.checkedIn && String(it.gate) === String(S.flight?.gate) ? { object: `Gate ${it.gate}`, verb: 'Board flight' } : { object: `Gate ${it.gate}`, verb: 'Check gate' }
       case 'seat':
-        return S.seated ? null : { object: it.object, verb: 'Sit' }
+        if (S.seated) return null
+        return it.cabinClass === 'business' && S.cabin !== 'business' && S.stage === 'onboard' ? { object: it.object, verb: 'Business ticket only' } : { object: it.object, verb: 'Sit' }
       case 'sit':
         return S.seated ? null : { object: 'Seat', verb: 'Sit' }
       case 'massage':
         return { object: it.object || 'Serenity Massage', verb: it.verb || 'Book massage' }
       case 'massage-bed':
         return { object: 'Massage bed', verb: 'Lie down' }
+      case 'custom':
+        return it.prompt?.() || null
       default:
         return null
     }
@@ -187,11 +208,13 @@ export function createGame({ scene, hud, ctx, npcs, security, player, teleport, 
     npcs.say(npc, text)
     playSfx('ui-click')
   }
+  // Prices in coins only. Food/drinks give a short buff on the spot; gear gives a lasting perk and sits in the
+  // hotbar; souvenirs go to the hotbar too (progress.decorate / onBought).
   function openShop(shop) {
     hud.shop({
       title: shop.name,
-      subtitle: 'Prices in coins',
-      items: shop.items,
+      subtitle: 'Prices in coins · food and drinks give a boost, gear gives a perk',
+      items: shop.items.map((it) => progress.decorate(shop.id, it)),
       getCoins: () => S.coins,
       onBuy: (item) => {
         if (S.coins < item.price) return false
@@ -199,7 +222,9 @@ export function createGame({ scene, hud, ctx, npcs, security, player, teleport, 
         hud.setCoins(S.coins)
         const key = `${shop.id}-${item.id}`
         S.purchases[key] = (S.purchases[key] || 0) + 1
-        addItem({ id: `buy-${key}`, label: item.name })
+        const line = progress.onBought(shop.id, item)
+        if (!progress.isConsumable(shop.id, item)) addItem({ id: `buy-${key}`, label: item.name, itemId: item.id })
+        inflight.toast(line, 'good', 3.5)
         changed()
         emit('purchase')
         playSfx('register')
@@ -211,7 +236,7 @@ export function createGame({ scene, hud, ctx, npcs, security, player, teleport, 
     switch (it.kind) {
       case 'kiosk':
         if (S.checkedIn) return
-        hud.kiosk({ passenger: passengerName(), flights: FLIGHTS, onComplete: onCheckedIn, onClose: () => {} })
+        hud.kiosk({ passenger: passengerName(), flights: FLIGHTS, cabins: progress.cabinOptions(), getCoins: () => S.coins, dotw: progress.dotw()?.code, onComplete: onCheckedIn, onClose: () => {} })
         playSfx('kiosk-beep')
         break
       case 'desk': {
@@ -264,9 +289,7 @@ export function createGame({ scene, hud, ctx, npcs, security, player, teleport, 
         S.cleared = true
         hud.showSteps(null)
         hud.showCard({ id: 'clear', title: 'Security cleared', body: "You're ready to head to your gate. Have a good flight!", icon: 'check', tone: 'success', duration: 7 })
-        S.coins += 50
-        hud.setCoins(S.coins)
-        changed()
+        earn(50)
         toStage('airside')
         playSfx('chime')
         break
@@ -277,8 +300,17 @@ export function createGame({ scene, hud, ctx, npcs, security, player, teleport, 
         break
       }
       case 'seat':
+        if (it.cabinClass === 'business' && S.cabin !== 'business' && S.stage === 'onboard') {
+          hud.showCard({ id: 'biz', title: 'Business class only', body: 'Upgrade at the check-in kiosk next time. Economy seats are further back.', icon: 'ticket', duration: 4 })
+          break
+        }
+        sit(it)
+        break
       case 'sit':
         sit(it)
+        break
+      case 'custom':
+        it.use?.()
         break
       case 'massage':
         hud.dialog({ title: it.object || 'Serenity Massage', subtitle: 'Relax before your flight', icon: 'info', choices: [{ id: 'neck', label: 'Neck and shoulders', sub: '10 min', badge: '150' }, { id: 'full', label: 'Full relax', sub: '20 min', badge: '260' }], confirm: 'Book', cancel: true }).then((c) => {
@@ -296,10 +328,23 @@ export function createGame({ scene, hud, ctx, npcs, security, player, teleport, 
       case 'massage-bed':
         if (!S.massageBooked) return hud.showCard({ id: 'm', title: 'Book a massage first', body: 'Ask at the reception desk.', icon: 'info', duration: 3 })
         sit({ ...it, seat: { x: it.x, y: it.y - 1.3, z: it.z, yaw: it.yaw || 0, label: 'Massage bed' }, massage: true })
+        S.massageBooked = false
+        gameEvent('massage')
+        inflight.toast('💆 So relaxing... you feel light on your feet (walk 15% faster for 3 min).', 'good', 4)
         break
     }
   }
-  function boardPlane() {
+  function boardPlane(teleported = false) {
+    if (!S.boarding) return
+    const B = progress.boarding
+    if (!teleported && !S.boardedEarly && S.countdown > B.doorsSecs - B.earlySecs) {
+      S.boardedEarly = true
+      earn(B.earlyCoins)
+      gameEvent('early')
+      inflight.toast(`🐦 Early bird! +${B.earlyCoins} coins for boarding early.`, 'good', 3.5)
+    }
+    S.boarding = false
+    S.countdownOn = false
     hud.showCard({ id: 'bpc', title: 'Boarding pass checked', body: `${S.flight.code}, Gate ${S.flight.gate}. Enjoy your flight`, icon: 'check', tone: 'success', duration: 3 })
     hud.showFade(500).then(() => {
       toStage('onboard')
@@ -354,6 +399,36 @@ export function createGame({ scene, hud, ctx, npcs, security, player, teleport, 
     inflight.onLanding()
     plane.landing?.start(GAME.landingSeconds)
   }
+  // Doors closed before you boarded: rebook (coins, short wait) or fly standby (free, longer wait).
+  function missedFlight() {
+    const B = progress.boarding
+    S.boarding = false
+    S.countdownOn = false
+    gate()?.setOpen?.(false)
+    hud.hideCard('brd')
+    announce(`Flight ${S.flight.code} to ${S.flight.dest} has closed.`)
+    playSfx('kiosk-error')
+    hud
+      .dialog({
+        title: `You missed ${S.flight.code}!`,
+        subtitle: 'The gate doors closed. Catch the next departure to the same city.',
+        icon: 'plane',
+        choices: [
+          { id: 'rebook', label: 'Rebook on the next flight', sub: `Boarding in ${B.rebookWait} s`, badge: `${B.rebookCoins} coins`, disabled: S.coins < B.rebookCoins },
+          { id: 'standby', label: 'Fly standby', sub: `Free · boarding in ${Math.round(B.standbyWait / 60)} min` },
+        ],
+        cancel: false,
+      })
+      .then((c) => {
+        const paid = c === 'rebook' && spend(B.rebookCoins)
+        S.countdown = paid ? B.rebookWait : B.standbyWait
+        S.countdownOn = true
+        hud.showCard({ id: 'rb', title: paid ? 'Rebooked!' : 'On standby', body: `Same gate (${S.flight.gate}). Boarding in ${fmt(S.countdown)}. Don't miss it this time!`, icon: 'ticket', duration: 6 })
+        if (S.stage === 'boarding') toStage('airside')
+        setObjective()
+      })
+  }
+
   function arrive() {
     if (S.stage !== 'landing') return
     hud.showFade(700).then(() => {
@@ -374,16 +449,24 @@ export function createGame({ scene, hud, ctx, npcs, security, player, teleport, 
       S.boarding = false
       S.countdownOn = false
       S.flights++
-      S.coins += GAME.arrivalReward
-      hud.setCoins(S.coins)
-      if (!S.stamps.some((st) => st.label === S.flight.dest)) S.stamps.push({ label: S.flight.dest, date: new Date().toISOString().slice(0, 10) })
+      const isNew = !S.stamps.some((st) => st.label === S.flight.dest)
+      if (isNew) S.stamps.push({ label: S.flight.dest, date: new Date().toISOString().slice(0, 10) })
+      let buddies = 0
+      try {
+        buddies = getBuddies?.() || 0
+      } catch {
+        buddies = 0
+      }
+      const pay = progress.arrival({ flight: S.flight, cabin: S.cabin, isNew, buddies })
+      cityFun.build(code)
       changed()
       emit('flight')
       setObjective()
       hud.hideCard()
       hud.hideFade(900)
       playSfx('chime')
-      hud.showCard({ id: 'arrived', title: `Welcome to ${S.flight.dest}!`, body: `+${GAME.arrivalReward} coins and a ${S.flight.dest} passport stamp. Walk into the terminal, or tap Fly again.`, icon: 'stamp', tone: 'success', button: 'Fly again', onButton: flyAgain, duration: 0 })
+      const extra = pay.lines.slice(1).map(([l, n]) => `${l} +${n}`).join(' · ')
+      hud.showCard({ id: 'arrived', title: `Welcome to ${S.flight.dest}! +${pay.coins} coins`, body: `${isNew ? `New ${S.flight.dest} passport stamp. ` : ''}${extra ? `${extra}. ` : ''}Try the souvenir stall, photo spot and sprint tour on the plaza, or tap Fly again.`, icon: 'stamp', tone: 'success', button: 'Fly again', onButton: flyAgain, duration: 0 })
     })
   }
   function resetTrip() {
@@ -404,6 +487,11 @@ export function createGame({ scene, hud, ctx, npcs, security, player, teleport, 
     S.massageBooked = false
     S.tray = false
     S.seatIt = null
+    S.cabin = 'economy'
+    S.boardedEarly = false
+    S.photoPaid = false
+    cityFun.clear()
+    clearBuffs()
     inflight.reset()
     S.items = S.items.filter((i) => i.id !== 'boarding')
     hotbar()
@@ -460,11 +548,16 @@ export function createGame({ scene, hud, ctx, npcs, security, player, teleport, 
         if (S.stage === 'airside' || S.stage === 'security') {
           toStage(S.cleared ? 'boarding' : S.stage)
         }
-        hud.showCard({ id: 'brd', title: `Boarding now at Gate ${S.flight.gate}`, body: 'Walk to your gate, or skip the walk.', icon: 'plane', button: 'Teleport onboard', onButton: () => S.cleared && boardPlane(), duration: 0 })
+        hud.showCard({ id: 'brd', title: `Boarding now at Gate ${S.flight.gate}`, body: `Walk there in the first ${progress.boarding.earlySecs} s for an early-bird bonus, or skip the walk.`, icon: 'plane', button: 'Teleport onboard', onButton: () => S.cleared && boardPlane(true), duration: 0 })
         announce(`Flight ${S.flight.code} to ${S.flight.dest} is now boarding at Gate ${S.flight.gate}.`)
       }
-    } else if (S.boarding && S.countdown > 0 && S.stage !== 'flying') S.countdown -= dt
+    } else if (S.boarding && S.countdown > 0 && S.stage !== 'flying') {
+      S.countdown -= dt
+      if (S.countdown <= 0 && (S.stage === 'security' || S.stage === 'airside' || S.stage === 'boarding')) missedFlight()
+    }
     inflight.update(dt, t)
+    progress.update(dt)
+    cityFun.update(dt, t)
     if (S.cruiseLeft != null) {
       S.cruiseLeft -= dt
       const sec = Math.max(0, Math.floor(S.cruiseLeft))
@@ -548,7 +641,7 @@ export function createGame({ scene, hud, ctx, npcs, security, player, teleport, 
 
   // ---- Saved progress (src/net.js): coins, shop purchases, passport stamps, completed flights ------------
   function snapshot() {
-    return { coins: S.coins, purchases: { ...S.purchases }, stamps: S.stamps.map((s) => ({ ...s })), flights: S.flights }
+    return { coins: S.coins, purchases: { ...S.purchases }, stamps: S.stamps.map((s) => ({ ...s })), flights: S.flights, ...progress.snapshot() }
   }
   // Applies the server's save (null = new account: keep the fresh state). Fields are optional.
   function hydrate(doc) {
@@ -562,9 +655,10 @@ export function createGame({ scene, hud, ctx, npcs, security, player, teleport, 
         if (!(n > 0)) continue
         const shop = ctx.shops.find((sh) => key.startsWith(`${sh.id}-`))
         const item = shop?.items.find((i) => `${shop.id}-${i.id}` === key)
-        if (item) addItem({ id: `buy-${key}`, label: item.name })
+        if (item && !progress.isConsumable(shop.id, item)) addItem({ id: `buy-${key}`, label: item.name, itemId: item.id })
       }
     }
+    progress.hydrate(doc)
     hud.setCoins(S.coins, { animate: false })
     emit('hydrate')
   }
@@ -583,9 +677,19 @@ export function createGame({ scene, hud, ctx, npcs, security, player, teleport, 
     changed()
     playSfx('register')
   }
+  // power bank perk: a few coins for the first photo of each flight
+  const offPhoto = (kind) => {
+    if (kind === 'photo' && !S.photoPaid && progress.perk('charged') && (S.stage === 'flying' || S.stage === 'landing')) {
+      S.photoPaid = true
+      earn(5)
+    }
+  }
+  onGameEvent(offPhoto)
 
   return {
     S,
+    progress,
+    openShop,
     grantCoins,
     snapshot,
     hydrate,

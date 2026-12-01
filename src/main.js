@@ -41,6 +41,9 @@ import { createNet } from './net.js'
 import { encodeLook } from './avatar/share.js'
 import { createRemotePlayers } from './remotePlayers.js'
 import { installFeatures } from './features.js'
+import { createCollectibles } from './airport/collectibles.js'
+import { createTrails } from './trails.js'
+import { recolorSuitcase } from './airport/props.js'
 
 // Boot order: Bloxity SDK -> renderer -> Rapier (async wasm) -> ground + sky + lighting,
 // player body -> avatar (async, swaps in when ready) -> loop. The SDK is optional at every step.
@@ -176,10 +179,24 @@ plane.onEvent = (name) => {
   game?.onPlaneEvent(name)
 }
 let net = null // server link (src/net.js), created below once the game exists
-const game = createGame({ scene, hud, ctx, npcs: npcSys, security, player, teleport: (x, y, z, facing) => { resetPlayer({ x, y, z }, facing); syncYawToPlayer() }, airside, plane, city, playerBag, bloxity, setSeated, onChange: () => net?.markDirty(), onEvent: (name) => features?.onGameEvent?.(name) })
+// Other players on the same aircraft / at the destination when you land (x > 500: cabin pocket + city site).
+const countBuddies = () => remotes.countWhere((s) => s.x > 500)
+const game = createGame({ scene, hud, ctx, npcs: npcSys, security, player, teleport: (x, y, z, facing) => { resetPlayer({ x, y, z }, facing); syncYawToPlayer() }, airside, plane, city, playerBag, bloxity, setSeated, onChange: () => net?.markDirty(), onEvent: (name) => features?.onGameEvent?.(name), getBuddies: () => countBuddies() })
+const progress = game.progress
+
+// Hidden snow globes (3 draw calls for all of them) and footstep trails (1 draw call for everyone).
+const collectibles = createCollectibles(scene, { progress, cityCode: () => (game.S.stage === 'city' ? game.S.flight?.city : null) })
+const trails = createTrails(scene)
+const myTrail = { x: 0, y: 0, z: 0, speed: 0, kind: '', acc: 0 }
+let flairNow = ''
+progress.onLook((look, flair) => {
+  recolorSuitcase(playerBag, look.bag?.color || '#1f8a4c')
+  myTrail.kind = look.trail?.id || ''
+  flairNow = flair
+})
 
 // In-flight extras: the seat-back screen (T) and photo mode (K); the seat bar in inflight.js opens them.
-const seatScreen = createSeatScreen({ S: game.S, earn: game.earn, toast: game.inflight.toast })
+const seatScreen = createSeatScreen({ S: game.S, earn: game.earn, toast: game.inflight.toast, perk: progress.perk })
 const photo = createPhoto({ S: game.S, playerGroup, toast: game.inflight.toast })
 Object.assign(game.extras, { openScreen: seatScreen.open, openPhoto: photo.open, isOpen: () => seatScreen.isOpen || photo.active, reset: () => { seatScreen.resetFlight(); photo.close() } })
 
@@ -253,10 +270,15 @@ net = createNet({
   },
   getPose: () => ({ x: player.position.x, y: player.position.y, z: player.position.z, yaw: player.facing, speed: Math.hypot(player.velocity.x, player.velocity.z) }),
   getAvatar: () => lookJson,
+  getFlair: () => flairNow,
+  onLoaded: (serverTime) => progress.setReady(serverTime),
   onRoster: { add: remotes.add, remove: remotes.remove, clear: remotes.clear },
 })
 setInterval(() => document.visibilityState === 'visible' && (playtime += 1), 1000)
 setInterval(() => net.markDirty(), 60000) // keeps playtime saved even when nothing else changes
+// No server answer (offline play, or a slow server): the engagement systems start on the local clock. A late
+// server answer hydrates and re-readies them with the server's clock.
+setTimeout(() => !progress.ready && progress.setReady(), 8000)
 
 features = installFeatures({ hud, game, playerGroup, getAnimator: () => animator, remotes, player, inputState, getNet: () => net })
 for (const key of ['master_volume', 'music_volume', 'show_fps']) features.applySetting(key, bloxity.settings[key])
@@ -347,7 +369,15 @@ renderer.setAnimationLoop(() => {
   plane.update(dt, elapsed, player)
   npcSys.update(dt, elapsed, { x: p.x, y: p.y, z: p.z })
   game.update(dt, elapsed, player.facing)
+  collectibles.update(dt, elapsed, player.position)
   remotes.update(dt)
+  myTrail.x = p.x
+  myTrail.y = p.y
+  myTrail.z = p.z
+  myTrail.speed = seated ? 0 : Math.hypot(player.velocity.x, player.velocity.z)
+  const em = remotes.trailEmitters()
+  if (myTrail.kind) em.push(myTrail)
+  trails.update(dt, em)
   features?.update(dt)
   updateAudio(dt, audioState(p))
   lighting.update(dt, playerGroup.position)
@@ -378,7 +408,7 @@ if (import.meta.env.DEV) {
     resetPlayer({ x, y, z }, facing)
     syncYawToPlayer()
   }
-  window.__game = { player, scene, renderer, camera, postfx, bodies: bodyCount, toggleMode, teleport, game, ctx, hud, security, plane, airside, city, remotes, net }
+  window.__game = { player, scene, renderer, camera, postfx, bodies: bodyCount, toggleMode, teleport, game, ctx, hud, security, plane, airside, city, remotes, net, progress, collectibles }
   // __zscan({ box }) Z-fighting scan, __drawStats() draw calls per frame
   import('./dev/zscan.js').then((m) => { devFrame = m.installDevTools(renderer, scene) })
 }

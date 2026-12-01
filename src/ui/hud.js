@@ -62,6 +62,9 @@ export function createHud() {
 
   // Small action buttons under the coin chip (watch an ad for coins, open the leaderboard) and the FPS readout.
   const side = el('div', 'hud-side')
+  // Active buffs (food, drinks, massage) and the snow globe radar, as small chips above the side buttons.
+  const chips = el('div', 'hud-chips')
+  side.append(chips)
   const fps = el('div', 'hud-fps')
   fps.hidden = true
 
@@ -354,8 +357,10 @@ export function createHud() {
   }
 
   // --- kiosk ----------------------------------------------------------------------------
-  function kiosk({ passenger = '', flights = [], onComplete, onClose } = {}) {
-    const st = { step: 'welcome', flight: null, bags: 0, seat: null }
+  // cabins: [{ id, name, sub, price }] (price already includes perks), getCoins(), dotw: flight code of the
+  // Destination of the Week (x2 landing coins).
+  function kiosk({ passenger = '', flights = [], cabins = null, getCoins = () => 0, dotw = '', onComplete, onClose } = {}) {
+    const st = { step: 'welcome', flight: null, bags: 0, seat: null, cabin: cabins?.[0] || null }
     let done = false
     let timer = 0
     const card = el('div', 'hud-modal hud-kiosk wide')
@@ -401,10 +406,29 @@ export function createHud() {
         const list = el('div', 'hud-list')
         for (const f of flights) {
           const b = el('button', 'hud-choice')
-          b.innerHTML = `<div class="hud-choice-main">${esc(f.dest)}<div class="hud-choice-sub">${esc(f.airline || '')} ${esc(f.code)} · Gate ${esc(f.gate)}</div></div><span class="hud-badge">${esc(f.time)}</span>`
+          const hot = dotw && f.code === dotw
+          b.innerHTML = `<div class="hud-choice-main">${esc(f.dest)}${hot ? ' <span class="hud-hot">Destination of the week · 2x coins</span>' : ''}<div class="hud-choice-sub">${esc(f.airline || '')} ${esc(f.code)} · Gate ${esc(f.gate)}</div></div><span class="hud-badge">${esc(f.time)}</span>`
           b.addEventListener('pointerup', () => {
             play('kiosk-beep')
             st.flight = f
+            go(cabins?.length ? 'cabin' : 'bags')
+          })
+          list.append(b)
+        }
+        body.append(list)
+      } else if (st.step === 'cabin') {
+        const have = Number(safe(getCoins)) || 0
+        body.innerHTML = header('ticket', 'Choose your cabin', `Prices in coins · you have ${have}`)
+        const list = el('div', 'hud-list')
+        for (const c of cabins) {
+          const b = el('button', `hud-choice${st.cabin?.id === c.id ? ' sel' : ''}`)
+          b.disabled = c.price > have
+          b.innerHTML = `<div class="hud-choice-main">${esc(c.name)}<div class="hud-choice-sub">${esc(c.sub || '')}</div></div><span class="hud-badge">${c.price > 0 ? `${esc(c.price)} coins` : esc(c.note || 'Free')}</span>`
+          b.addEventListener('pointerup', () => {
+            if (b.disabled) return
+            play('kiosk-beep')
+            st.cabin = c
+            st.seat = null
             go('bags')
           })
           list.append(b)
@@ -428,9 +452,11 @@ export function createHud() {
       } else if (st.step === 'seat') {
         main.innerHTML = `<h3>Pick your seat</h3>`
         const grid = el('div', 'hud-seats')
-        const taken = new Set(['2B', '3C', '3D', '5A', '6E', '4F', '1A', '5C'])
-        const letters = ['A', 'B', 'C', '', 'D', 'E', 'F']
-        for (let r = 1; r <= 6; r++)
+        const biz = st.cabin?.id === 'business'
+        const taken = new Set(biz ? ['2C', '3F', '4A'] : ['12B', '13C', '13D', '15A', '16E', '14F', '11A', '15C'])
+        const letters = biz ? ['A', 'C', '', 'D', 'F'] : ['A', 'B', 'C', '', 'D', 'E', 'F']
+        grid.classList.toggle('biz', biz)
+        for (let r = biz ? 1 : 11; r <= (biz ? 4 : 16); r++)
           for (const l of letters) {
             if (!l) {
               grid.append(el('span', 'hud-seat-gap'))
@@ -465,11 +491,11 @@ export function createHud() {
         }, 1800)
       } else {
         const f = st.flight || {}
-        main.innerHTML = `<h3>You're checked in!</h3><div class="hud-pass"><b>${esc(f.dest)}</b><br>${esc(f.code)} · Gate ${esc(f.gate)} · Seat ${esc(st.seat)}<br>${esc(f.time)} · ${st.bags} bag${st.bags === 1 ? '' : 's'}</div>`
+        main.innerHTML = `<h3>You're checked in!</h3><div class="hud-pass"><b>${esc(f.dest)}</b><br>${esc(f.code)} · Gate ${esc(f.gate)} · Seat ${esc(st.seat)}<br>${esc(st.cabin?.name || 'Economy')} · ${esc(f.time)} · ${st.bags} bag${st.bags === 1 ? '' : 's'}</div>`
         row.append(
           btn('Take boarding pass', () => {
             done = true
-            safe(onComplete, { flight: st.flight, bags: st.bags, seat: st.seat })
+            safe(onComplete, { flight: st.flight, bags: st.bags, seat: st.seat, cabin: st.cabin?.id || 'economy' })
             close()
           }),
         )
@@ -492,9 +518,10 @@ export function createHud() {
       const grid = el('div', 'hud-grid')
       for (const it of items) {
         const c = el('div', 'hud-item')
-        c.innerHTML = `${it.emoji ? `<div class="hud-item-em">${esc(it.emoji)}</div>` : ''}<div class="hud-item-n">${esc(it.name)}</div><div class="hud-item-d">${esc(it.desc || '')}</div><div class="hud-price"><i class="hud-coin"></i>${esc(it.price)}</div>`
-        const b = el('button', 'hud-btn', 'Buy')
-        b.disabled = have < it.price
+        const owned = !!safe(() => it.owned?.())
+        c.innerHTML = `${it.emoji ? `<div class="hud-item-em">${esc(it.emoji)}</div>` : ''}<div class="hud-item-n">${esc(it.name)}</div><div class="hud-item-d">${esc(it.desc || '')}</div>${it.note ? `<div class="hud-item-note">${esc(it.note)}</div>` : ''}<div class="hud-price"><i class="hud-coin"></i>${it.price > 0 ? esc(it.price) : 'Free'}${it.was ? ` <s>${esc(it.was)}</s>` : ''}</div>`
+        const b = el('button', 'hud-btn', owned ? 'Owned' : 'Buy')
+        b.disabled = owned || have < it.price
         b.addEventListener('pointerup', () => {
           if (b.disabled) return
           const ok = safe(onBuy, it)
@@ -521,6 +548,72 @@ export function createHud() {
     return { close }
   }
 
+  // --- generic list rows + tabbed panel (Journey: missions, flyer status, collection, style) ----------
+  // rows: [{ heading } | { icon, color, label, sub, progress (0..1), badge, tone, button: { label, onClick, disabled, ghost } }]
+  function rows(list) {
+    const box = el('div', 'hud-list')
+    for (const r of list || []) {
+      if (r.heading) {
+        box.append(el('div', 'hud-sec', esc(r.heading)))
+        continue
+      }
+      const row = el('div', `hud-rowi${r.tone ? ` ${r.tone}` : ''}`)
+      const prog = r.progress != null ? `<div class="hud-bar2"><i style="width:${Math.round(Math.max(0, Math.min(1, r.progress)) * 100)}%"></i></div>` : ''
+      row.innerHTML = `${r.icon ? `<div class="hud-rowi-ico"${r.color ? ` style="color:${esc(r.color)}"` : ''}>${esc(r.icon)}</div>` : ''}<div class="hud-choice-main">${esc(r.label)}${r.sub ? `<div class="hud-choice-sub">${esc(r.sub)}</div>` : ''}${prog}</div>${r.badge != null ? `<span class="hud-badge">${esc(r.badge)}</span>` : ''}`
+      if (r.button) {
+        const b = el('button', `hud-btn small${r.button.ghost ? ' ghost' : ''}`, esc(r.button.label))
+        b.disabled = !!r.button.disabled
+        b.addEventListener('pointerup', () => {
+          if (b.disabled) return
+          play('ui-click')
+          safe(r.button.onClick)
+        })
+        row.append(b)
+      }
+      box.append(row)
+    }
+    return box
+  }
+  // tabs: [{ id, label }]; build(tabId, body, redraw) fills `body`. Returns { close, redraw }.
+  function panel({ title = '', subtitle = '', icon: ic = 'info', tabs = [], active = null, build, onClose } = {}) {
+    const card = el('div', 'hud-modal wide hud-panel')
+    let tab = active || tabs[0]?.id || null
+    const close = openModal(card, onClose)
+    const draw = () => {
+      const keep = card.querySelector('.hud-panel-body')?.scrollTop || 0
+      card.textContent = ''
+      card.insertAdjacentHTML('beforeend', header(ic, typeof title === 'function' ? safe(title) : title, typeof subtitle === 'function' ? safe(subtitle) : subtitle))
+      if (tabs.length > 1) {
+        const bar = el('div', 'hud-tabs')
+        for (const t of tabs) {
+          const b = el('button', `hud-tab${t.id === tab ? ' on' : ''}`, esc(typeof t.label === 'function' ? safe(t.label) : t.label))
+          b.addEventListener('pointerup', () => {
+            play('ui-click')
+            tab = t.id
+            draw()
+          })
+          bar.append(b)
+        }
+        card.append(bar)
+      }
+      const body = el('div', 'hud-panel-body')
+      card.append(body, closeBtn(close))
+      safe(build, tab, body, draw)
+      body.scrollTop = keep
+    }
+    draw()
+    return { close, redraw: draw }
+  }
+  // chips: [{ icon, text }] shown above the side buttons (buffs, radar).
+  let chipKey = ''
+  function setChips(list) {
+    const key = JSON.stringify(list || [])
+    if (key === chipKey) return
+    chipKey = key
+    chips.textContent = ''
+    for (const c of list || []) chips.append(el('div', 'hud-chip', `${esc(c.icon || '')} ${esc(c.text || '')}`))
+  }
+
   // --- side buttons + fps -----------------------------------------------------------------
   const sideBtns = new Map()
   // setSideButton(id, { label, onClick } | null): adds, relabels or removes a button.
@@ -543,6 +636,7 @@ export function createHud() {
     }
     b._fn = spec.onClick
     b.textContent = spec.label
+    b.classList.toggle('alert', !!spec.alert)
     b.disabled = !!spec.disabled
   }
   function setFps(text) {
@@ -575,6 +669,9 @@ export function createHud() {
     kiosk,
     shop,
     passport,
+    panel,
+    rows,
+    setChips,
     onSfx: (fn) => (sfx = fn),
     isModalOpen: () => !!closeCurrent,
     setVisible: (v) => (root.hidden = !v),
