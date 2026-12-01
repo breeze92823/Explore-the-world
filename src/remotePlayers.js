@@ -5,6 +5,9 @@ import { buildDefaultCharacter, loadBaseCharacter } from './avatar/character.js'
 import { applyProportions, attachEquippedAccessories } from './avatar/loader.js'
 import { decodeLook } from './avatar/share.js'
 import { disposeAnimator, makeAnimator } from './avatar/animator.js'
+import { dressWithKit, loadCustomCharacter } from './avatar/kit.js'
+import * as bloxity from './bloxity.js'
+import { isEquipped } from './avatar/cdn.js'
 
 const FOLLOW = 12 // 1/s: how fast a remote player glides to its latest pose
 const TELEPORT = 25 // m: further than this snaps (boarding, respawn)
@@ -41,7 +44,7 @@ export function createRemotePlayers(scene) {
     const group = new Group()
     const avatar = buildDefaultCharacter()
     group.add(avatar)
-    const r = { group, avatar, animator: makeAnimator(avatar), state, tag: null, name: '', seen: false, lastY: state.y, id, dressed: false, gen: 0, look: '' }
+    const r = { group, avatar, animator: makeAnimator(avatar), state, tag: null, name: '', seen: false, lastY: state.y, id, dressed: false, gen: 0, look: '', kit: null, emote: '', emoteClip: null, emoteGen: 0 }
     group.position.set(state.x, state.y, state.z)
     group.rotation.y = state.yaw
     scene.add(group)
@@ -50,6 +53,8 @@ export function createRemotePlayers(scene) {
     listen?.listen?.('username', () => retag(r))
     // Their Bloxity look: dressed again whenever they change it in the customizer.
     listen?.listen?.('avatar', () => relook(r))
+    // Their emote (Boxity catalogue id, '' = stopped): fetched from Boxity and played on their character.
+    listen?.listen?.('emote', () => reemote(r))
     retag(r)
     relook(r)
   }
@@ -60,6 +65,22 @@ export function createRemotePlayers(scene) {
     r.avatar = next
     r.group.add(next)
     r.animator = makeAnimator(next)
+    if (r.emoteClip) r.animator?.playEmote(r.emoteClip) // keep dancing across a re-dress
+  }
+
+  async function reemote(r) {
+    const id = r.state.emote || ''
+    if (id === r.emote) return
+    r.emote = id
+    const mine = ++r.emoteGen
+    if (!id) {
+      r.emoteClip = null
+      return r.animator?.stopEmote()
+    }
+    const emote = await bloxity.getEmote(id)
+    if (mine !== r.emoteGen || !others.has(r.id) || !emote?.clip) return
+    r.emoteClip = emote.clip
+    r.animator?.playEmote(emote.clip)
   }
 
   // The newest look wins (r.gen); a bad or missing one leaves the default character.
@@ -75,11 +96,29 @@ export function createRemotePlayers(scene) {
       return
     }
     try {
+      // A custom Bloxity character replaces the whole body.
+      const wantsCustom = isEquipped(look.equipped.characterId)
+      const custom = wantsCustom ? await loadCustomCharacter(await bloxity.getCharacterFor(look.equipped)) : null
+      if (mine !== r.gen || !others.has(r.id)) return
+      if (custom) {
+        r.kit?.dispose?.()
+        r.kit = null
+        swapAvatar(r, custom)
+        r.dressed = true
+        return
+      }
       const group = await loadBaseCharacter()
       if (mine !== r.gen || !others.has(r.id)) return
-      await attachEquippedAccessories(group, look.equipped, { skinTextureUrl: look.skinTextureUrl })
+      const kit = look.outfitKey && bloxity.canDressOutfit(look.outfitKey) ? await dressWithKit(group, look.outfitKey) : null
+      if (mine !== r.gen || !others.has(r.id)) {
+        kit?.dispose?.()
+        return
+      }
+      if (!kit) await attachEquippedAccessories(group, look.equipped, { skinTextureUrl: look.skinTextureUrl })
       if (mine !== r.gen || !others.has(r.id)) return
       applyProportions(group, look.proportions)
+      r.kit?.dispose?.()
+      r.kit = kit
       swapAvatar(r, group)
       r.dressed = true
     } catch (err) {
@@ -106,6 +145,7 @@ export function createRemotePlayers(scene) {
     if (!r) return
     others.delete(id)
     scene.remove(r.group)
+    r.kit?.dispose?.()
     disposeAnimator(r.animator)
     if (r.tag) {
       r.tag.material.map?.dispose()

@@ -572,3 +572,94 @@ export function inviteLink(roomId) {
     return ''
   }
 }
+
+// --- Everyone's look (signed-in players AND guests) ---------------------------------------
+// What this player wears: the account's avatar, or the guest's own Bloxity look. null when the SDK is missing.
+export function lookEquipped() {
+  const eq = getEquippedAvatar()
+  if (authState.user) return eq
+  // A guest: the SDK's equipped look when it has one, else an empty look (still the Bloxity base character).
+  if (eq && typeof eq === 'object') return eq
+  const g = authState.guest?.avatar
+  return g && typeof g === 'object' ? (g.equipped && typeof g.equipped === 'object' ? g.equipped : {}) : sdk() ? {} : null
+}
+export function lookProportions() {
+  return getProportions()
+}
+
+// Boxity's single URL-safe key for everything worn plus proportions ('' when unavailable).
+export function getOutfitKey() {
+  try {
+    const k = sdk()?.avatar?.getOutfitKey?.()
+    return typeof k === 'string' ? k : ''
+  } catch {
+    return ''
+  }
+}
+
+// A custom character this player wears (or the one in another player's look): { id, glbUrl, textureUrl, rig } or null.
+export async function getCharacter() {
+  try {
+    return (await sdk()?.avatar?.getCharacter?.()) || null
+  } catch {
+    return null
+  }
+}
+export async function getCharacterFor(equipped) {
+  try {
+    return (await sdk()?.avatar?.getCharacterFor?.(equipped)) || null
+  } catch {
+    return null
+  }
+}
+
+// The platform character kit: true only when Boxity has switched it on.
+export function kitEnabled() {
+  try {
+    return !!sdk()?.character?.isEnabled?.()
+  } catch {
+    return false
+  }
+}
+export function canDressOutfit(key) {
+  try {
+    return !!sdk()?.character?.canDress?.(key)
+  } catch {
+    return false
+  }
+}
+// opts: { THREE, GLTFLoader, root, outfitKey, proportions }. Resolves a handle or null (never rejects).
+export async function dressCharacter(opts) {
+  try {
+    return (await sdk()?.character?.dress?.(opts)) || null
+  } catch (err) {
+    console.warn('[bloxity] character kit failed', err)
+    return null
+  }
+}
+
+// --- Friends ------------------------------------------------------------------------------------------
+// [{ _id, username, displayName?, presence: { status, ... } }]; [] for guests / without the SDK.
+export async function getFriends() {
+  try {
+    const list = await sdk()?.social?.getFriends?.()
+    return Array.isArray(list) ? list : []
+  } catch {
+    return []
+  }
+}
+// Call after updateRoom() so the invite lands in this room.
+export async function inviteFriend(userId) {
+  try {
+    return !!(await sdk()?.social?.inviteFriend?.(userId))
+  } catch {
+    return false
+  }
+}
+export async function sendFriendRequest(userId) {
+  try {
+    return (await sdk()?.social?.sendFriendRequest?.(userId)) || { success: false }
+  } catch {
+    return { success: false }
+  }
+}

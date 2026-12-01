@@ -35,6 +35,7 @@ import { createPostFx } from './postfx.js'
 import { setNeonBloom } from './propkit.js'
 import { buildDefaultCharacter, loadBaseCharacter } from './avatar/character.js'
 import { applyProportions, attachEquippedAccessories } from './avatar/loader.js'
+import { dressWithKit, loadCustomCharacter } from './avatar/kit.js'
 import { disposeAnimator, makeAnimator } from './avatar/animator.js'
 import { createNet } from './net.js'
 import { encodeLook } from './avatar/share.js'
@@ -138,6 +139,7 @@ scene.add(playerGroup)
 let avatar = null
 let animator = null
 let generation = 0
+let avatarKit = null // character-kit handle while Boxity dresses the rig
 let avatarReady = false
 
 function setAvatar(next) {
@@ -185,12 +187,30 @@ async function loadAvatar() {
   // The SDK fires twice per change (optimistic + confirmed); only the newest load may land.
   const mine = ++generation
   try {
+    const equipped = bloxity.lookEquipped()
+    // A custom Bloxity character replaces the whole body (no skin, parts or proportions on it).
+    const custom = await loadCustomCharacter(await bloxity.getCharacter())
+    if (mine !== generation) return
+    if (custom) {
+      avatarKit?.dispose?.()
+      avatarKit = null
+      setAvatar(custom)
+      refreshLook()
+      return
+    }
     const group = await loadBaseCharacter()
     if (mine !== generation) return
-    const equipped = bloxity.authState.user ? bloxity.getEquippedAvatar() : null
-    await attachEquippedAccessories(group, equipped, { skinTextureUrl: bloxity.getSkinTextureUrl() })
+    // Boxity's character kit dresses the rig when it is switched on; otherwise (null) we dress it ourselves.
+    const kit = await dressWithKit(group, bloxity.getOutfitKey())
+    if (mine !== generation) {
+      kit?.dispose?.()
+      return
+    }
+    if (!kit) await attachEquippedAccessories(group, equipped, { skinTextureUrl: bloxity.getSkinTextureUrl() })
     if (mine !== generation) return
-    applyProportions(group, bloxity.authState.user ? bloxity.getProportions() : null)
+    applyProportions(group, bloxity.lookProportions())
+    avatarKit?.dispose?.()
+    avatarKit = kit
     setAvatar(group)
     refreshLook()
   } finally {
@@ -201,7 +221,8 @@ async function loadAvatar() {
 // The look shared with the other players (net.js getAvatar): '' for guests.
 let lookJson = ''
 function refreshLook() {
-  lookJson = bloxity.authState.user ? encodeLook(bloxity.getEquippedAvatar(), bloxity.getProportions(), bloxity.getSkinTextureUrl()) : ''
+  // Guests share their Bloxity look too, so everyone shows up in their own skin.
+  lookJson = encodeLook(bloxity.lookEquipped(), bloxity.lookProportions(), bloxity.getSkinTextureUrl(), bloxity.getOutfitKey())
 }
 
 let signedIn = null
@@ -214,7 +235,7 @@ bloxity.subscribeAuth((s) => {
 })
 bloxity.onAvatarChanged(loadAvatar)
 bloxity.onProportionsChanged(() => {
-  applyProportions(avatar, bloxity.getProportions())
+  applyProportions(avatar, bloxity.lookProportions())
   refreshLook()
 })
 bloxity.onRespawnRequest(respawn)
@@ -237,7 +258,7 @@ net = createNet({
 setInterval(() => document.visibilityState === 'visible' && (playtime += 1), 1000)
 setInterval(() => net.markDirty(), 60000) // keeps playtime saved even when nothing else changes
 
-features = installFeatures({ hud, game, playerGroup, getAnimator: () => animator, remotes, player, inputState })
+features = installFeatures({ hud, game, playerGroup, getAnimator: () => animator, remotes, player, inputState, getNet: () => net })
 for (const key of ['master_volume', 'music_volume', 'show_fps']) features.applySetting(key, bloxity.settings[key])
 
 // --- Modes + keys --------------------------------------------------------------

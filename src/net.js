@@ -5,9 +5,10 @@
 // Contract (keep in step with the backend's src/constants.ts, sanitize.ts and WorldRoom.ts):
 //   join options  { userId, token, username, pfp, pose, avatar }
 //   client -> srv saveProgress { coins, purchases, stamps, flights, playtime, lastSeen }
-//                 pose { x, y, z, yaw, speed } (~10/s), setAvatar { avatar }, identify { userId, token, username, pfp }
+//                 pose { x, y, z, yaw, speed } (~10/s), setAvatar { avatar }, identify { userId, token, username, pfp },
+//                 emote { id } ('' = stop), adReward { token } -> adRewardResult { ok }
 //   srv -> client progress {...doc} | noProgress | serverError   (private, once per identity)
-//   roster        room.state.players[sessionId] = { username, signedIn, pfp, x, y, z, yaw, speed, avatar }
+//   roster        room.state.players[sessionId] = { username, signedIn, pfp, x, y, z, yaw, speed, avatar, emote }
 import { Client, getStateCallbacks } from '@colyseus/sdk'
 import * as bloxity from './bloxity.js'
 
@@ -57,7 +58,8 @@ export function createNet(opts) {
   let debounce = null
   let lastPose = ''
   let lastAvatar = ''
-  const state = { connected: false, offline: true }
+  const state = { connected: false, offline: true, roomId: '' }
+  let adResolve = null
 
   async function endpoint(userId) {
     // A local backend (vite dev, or VITE_SERVER_URL) wins over the portal's matchmaker.
@@ -111,7 +113,8 @@ export function createNet(opts) {
       lastPose = ''
       lastAvatar = ''
       wire(r)
-      bloxity.updateRoom(ep.relayRoomId ? `${ep.relayRoomId}~${r.roomId}` : r.roomId)
+      state.roomId = ep.relayRoomId ? `${ep.relayRoomId}~${r.roomId}` : r.roomId
+      bloxity.updateRoom(state.roomId)
       console.info('[net] joined', r.roomId)
     } catch (err) {
       console.warn('[net] join failed', err?.message || err)
@@ -137,6 +140,8 @@ export function createNet(opts) {
       canSave = true
       markDirty() // a new account: store the fresh state straight away
     })
+    // The server's verdict on a finished rewarded ad (see verifyAdReward below).
+    r.onMessage('adRewardResult', (m) => adResolve?.(!!m?.ok))
     r.onMessage('serverError', () => {
       canSave = false // the save could not be read: never overwrite it
       console.warn('[net] server could not read the save; saving is off this session')
@@ -152,6 +157,7 @@ export function createNet(opts) {
       room = null
       canSave = false
       opts.onRoster?.clear?.()
+      state.roomId = ''
       bloxity.updateRoom('')
       if (alive && code !== 1000) retry() // 1000 = we left on purpose
     })
@@ -214,8 +220,39 @@ export function createNet(opts) {
 
   connect()
 
+  // Tells the others which emote this player plays ('' = stopped).
+  function sendEmote(id) {
+    try {
+      room?.send('emote', { id: id || '' })
+    } catch {
+      // Cosmetic only.
+    }
+  }
+
+  // Asks the server to check a rewarded ad's token. Resolves true / false, or null when there is no server
+  // connection (offline play: nothing to verify against).
+  function verifyAdReward(token) {
+    if (!room) return Promise.resolve(null)
+    return new Promise((resolve) => {
+      const done = (ok) => {
+        clearTimeout(timer)
+        adResolve = null
+        resolve(ok)
+      }
+      const timer = setTimeout(() => done(false), 8000)
+      adResolve = done
+      try {
+        room.send('adReward', { token })
+      } catch {
+        done(false)
+      }
+    })
+  }
+
   return {
     state,
+    sendEmote,
+    verifyAdReward,
     markDirty,
     flush,
     close() {
