@@ -1,6 +1,6 @@
 # Explore the World (airport game)
 
-A Three.js airport journey: arrive by taxi, check in at a kiosk, go through security, explore the airside concourse (shops, restaurants, massage parlour, gate lounges), board at the gate, walk the jet bridge and sit in the aircraft for take-off. Christmas theme. (The repo/package name `bowling-roll` is a leftover of the base this started from; `GAME_SLUG` is deliberately unchanged because it is the registered Bloxity slug.)
+A Three.js airport journey: arrive by taxi, check in at a kiosk, go through security, explore the airside concourse (shops, restaurants, massage parlour, gate lounges), board at the gate, walk the jet bridge and sit in the aircraft for take-off. Christmas theme. (The repo/package name `bowling-roll` is a leftover of the base this started from; `GAME_SLUG` is `explore-the-world`, the registered Bloxity slug.)
 
 ## Rules that matter
 - Never sell anything for Gems/Robux: every shop price is in coins (the chip in the HUD). See the root CLAUDE.md.
